@@ -1,7 +1,9 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../../../core/util/logger.dart';
 import '../models/workspace_model.dart';
@@ -30,11 +32,43 @@ class WorkspaceRepository {
   /// Synchronously initializes the workspace manifest file at app startup.
   static Future<void> init() async {
     try {
-      final dir = await getApplicationSupportDirectory();
-      instance._manifestFile = File('${dir.path}/$_manifestFileName');
-      await instance._loadManifest();
+      if (kIsWeb) {
+        await instance._loadManifestWeb();
+      } else {
+        final dir = await getApplicationSupportDirectory();
+        instance._manifestFile = File('${dir.path}/$_manifestFileName');
+        await instance._loadManifest();
+      }
     } catch (e, st) {
       AppLogger.e('WorkspaceRepository: Failed to initialize workspace manifest', error: e, stack: st);
+    }
+  }
+
+  Future<void> _loadManifestWeb() async {
+    _workspaces.clear();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final content = prefs.getString('workspace_manifest_json');
+      if (content != null && content.isNotEmpty) {
+        final List<dynamic> jsonList = jsonDecode(content);
+        for (final item in jsonList) {
+          if (item is Map<String, dynamic>) {
+            _workspaces.add(Workspace.fromJson(item));
+          }
+        }
+        AppLogger.d('WorkspaceRepository: Loaded ${_workspaces.length} workspaces from web prefs.');
+      } else {
+        AppLogger.d('WorkspaceRepository: Web manifest not found. Generating default workspace...');
+        await _createDefaultManifest();
+      }
+    } catch (e, st) {
+      AppLogger.e('WorkspaceRepository: Corrupt web manifest. Regenerating default workspace.', error: e, stack: st);
+      await _createDefaultManifest();
+    }
+
+    if (_workspaces.isEmpty) {
+      _workspaces.add(defaultWorkspace);
+      await _saveManifest();
     }
   }
 
@@ -76,6 +110,19 @@ class WorkspaceRepository {
   }
 
   Future<void> _saveManifest() async {
+    if (kIsWeb) {
+      try {
+        final jsonList = _workspaces.map((p) => p.toJson()).toList();
+        final jsonString = const JsonEncoder.withIndent('  ').convert(jsonList);
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString('workspace_manifest_json', jsonString);
+        AppLogger.d('WorkspaceRepository: Saved ${_workspaces.length} workspaces to web prefs.');
+      } catch (e, st) {
+        AppLogger.e('WorkspaceRepository: Failed to save web manifest', error: e, stack: st);
+      }
+      return;
+    }
+
     final file = _manifestFile;
     if (file == null) return;
 
@@ -204,28 +251,30 @@ class WorkspaceRepository {
     await WorkspaceSecureStorage.instance.deleteWorkspaceToken(workspaceId);
 
     // Physically delete SQLite file and auxiliary WAL/SHM files asynchronously
-    try {
-      final dir = await getApplicationSupportDirectory();
-      if (await dir.exists()) {
-        final entities = dir.listSync();
-        final baseName = workspace.dbFileName;
-        for (final entity in entities) {
-          if (entity is File) {
-            final fileName = entity.path.split(RegExp(r'[/\\]')).last;
-            if (fileName == baseName ||
-                fileName == '$baseName.sqlite' ||
-                fileName.startsWith('$baseName.') ||
-                fileName.startsWith('$baseName-')) {
-              try {
-                await entity.delete();
-                AppLogger.d('WorkspaceRepository: Deleted database file ${entity.path}');
-              } catch (_) {}
+    if (!kIsWeb) {
+      try {
+        final dir = await getApplicationSupportDirectory();
+        if (await dir.exists()) {
+          final entities = dir.listSync();
+          final baseName = workspace.dbFileName;
+          for (final entity in entities) {
+            if (entity is File) {
+              final fileName = entity.path.split(RegExp(r'[/\\]')).last;
+              if (fileName == baseName ||
+                  fileName == '$baseName.sqlite' ||
+                  fileName.startsWith('$baseName.') ||
+                  fileName.startsWith('$baseName-')) {
+                try {
+                  await entity.delete();
+                  AppLogger.d('WorkspaceRepository: Deleted database file ${entity.path}');
+                } catch (_) {}
+              }
             }
           }
         }
+      } catch (e) {
+        AppLogger.w('WorkspaceRepository: Failed to delete database files for workspace $workspaceId: $e');
       }
-    } catch (e) {
-      AppLogger.w('WorkspaceRepository: Failed to delete database files for workspace $workspaceId: $e');
     }
 
     return true;

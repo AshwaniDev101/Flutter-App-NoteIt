@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:noteit/core/util/logger.dart';
@@ -64,6 +65,10 @@ class NetworkReachabilityNotifier extends Notifier<bool> with WidgetsBindingObse
 
   /// Direct socket connection test to target host bypassing local DNS resolution caching.
   Future<bool> checkReachability() async {
+    if (kIsWeb) {
+      setConnected(true);
+      return true;
+    }
     if (_isChecking) return state;
     _isChecking = true;
 

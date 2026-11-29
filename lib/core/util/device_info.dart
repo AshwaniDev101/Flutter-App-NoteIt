@@ -1,4 +1,5 @@
 import 'package:device_info_plus/device_info_plus.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:network_info_plus/network_info_plus.dart';
 
@@ -12,6 +13,7 @@ final deviceInfoProvider = FutureProvider<BaseDeviceInfo>((ref) async {
 
 /// Fetch the Local Wi-Fi IP Address
 final localIPProvide = FutureProvider<String?>((ref) async {
+  if (kIsWeb) return null;
   // 'NetworkInfo' special package used for getting network info
   return await NetworkInfo().getWifiIP();
 });

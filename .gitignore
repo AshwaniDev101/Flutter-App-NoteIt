@@ -46,6 +46,6 @@ app.*.map.json
 /android/app/google-services.json
 /.env
 /lib/core/secrets/app_secrets.dart
-/docs/plans.txt
+/docs/terminal_commands.txt
 # Widget Preview related
 .widget_preview/

@@ -55,13 +55,14 @@ class DesktopContentPanel extends ConsumerWidget {
         appBar: PreferredSize(
           preferredSize: const Size.fromHeight(kToolbarHeight),
           child: AppBar(
-            // Move DragToMoveArea to the background layer
-            flexibleSpace: DragToMoveArea(
-              child: GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                child: const SizedBox.expand(),
-              ),
-            ),
+            flexibleSpace: PlatformHelper.isNativeDesktop
+                ? DragToMoveArea(
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      child: const SizedBox.expand(),
+                    ),
+                  )
+                : null,
             elevation: 0,
             scrolledUnderElevation: PlatformHelper.isWideLayout(context) ? 0.0 : null,
             actions: [

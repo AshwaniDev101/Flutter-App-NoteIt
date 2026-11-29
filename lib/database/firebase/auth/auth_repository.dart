@@ -1,4 +1,5 @@
 import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:google_sign_in_all_platforms/google_sign_in_all_platforms.dart';
 import '../../../../core/util/logger.dart';
@@ -29,6 +30,19 @@ class AuthRepository {
   Future<({User? user, GoogleSignInCredentials? credentials})> signInWithGoogleDetails() async {
     try {
       AppLogger.d('AuthRepository: Initiating interactive Google Sign-In (Online)... Active Firebase user: ${currentUser?.email}');
+
+      if (kIsWeb) {
+        final GoogleAuthProvider googleProvider = GoogleAuthProvider();
+        final UserCredential userCredential = await _auth.signInWithPopup(googleProvider);
+        final OAuthCredential? oauthCredential = userCredential.credential as OAuthCredential?;
+        final credentials = GoogleSignInCredentials(
+          accessToken: oauthCredential?.accessToken ?? '',
+          idToken: oauthCredential?.idToken,
+        );
+        AppLogger.d('AuthRepository: Successfully authenticated via Web popup as ${userCredential.user?.email} (UID: ${userCredential.user?.uid})');
+        return (user: userCredential.user, credentials: credentials);
+      }
+
       final GoogleSignInCredentials? credentials = await _googleSignIn.signInOnline();
 
       if (credentials == null) {
@@ -84,6 +98,18 @@ class AuthRepository {
   Future<({User? user, GoogleSignInCredentials? credentials})> signInSilentlyDetails() async {
     try {
       AppLogger.d('AuthRepository: Attempting silent Google Sign-In (Lightweight)... Active Firebase user: ${currentUser?.email}');
+
+      if (kIsWeb) {
+        final user = currentUser;
+        if (user != null) {
+          AppLogger.d('AuthRepository: Web user is already signed in (${user.email}).');
+          return (user: user, credentials: null);
+        } else {
+          AppLogger.d('AuthRepository: Web user is not signed in.');
+          return (user: null, credentials: null);
+        }
+      }
+
       final GoogleSignInCredentials? credentials = await _googleSignIn.lightweightSignIn();
 
       if (credentials == null) {
@@ -121,7 +147,9 @@ class AuthRepository {
   Future<void> signOut() async {
     try {
       AppLogger.d('AuthRepository: Signing out active user (${currentUser?.email}) from Google and Firebase...');
-      await _googleSignIn.signOut();
+      if (!kIsWeb) {
+        await _googleSignIn.signOut();
+      }
       await _auth.signOut();
       AppLogger.d('AuthRepository: Sign-out complete.');
     } catch (e, st) {

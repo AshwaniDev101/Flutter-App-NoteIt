@@ -275,6 +275,10 @@ class ReminderManager {
     }
 
     if (_isInitialized) return;
+    if (kIsWeb) {
+      _isInitialized = true;
+      return;
+    }
 
     tz.initializeTimeZones();
     try {

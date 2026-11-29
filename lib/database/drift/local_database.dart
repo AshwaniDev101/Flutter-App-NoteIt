@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:drift/drift.dart';
 import 'package:drift_flutter/drift_flutter.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
@@ -35,6 +36,7 @@ final localDatabaseProvider = Provider((ref) {
 /// Physically deletes all local database and manifest files from the
 /// application support directory.
 Future<void> deleteDatabaseFiles() async {
+  if (kIsWeb) return;
   try {
     final dir = await getApplicationSupportDirectory();
     final dbDir = Directory(dir.path);
@@ -69,8 +71,10 @@ class LocalDatabase extends _$LocalDatabase {
       // to comply with MSIX packaging and avoid OneDrive locking collisions.
       // Without this the 'my_notes_db' will be created in Windows Document folder
       native: const DriftNativeOptions(databaseDirectory: getApplicationSupportDirectory),
-
-      web: DriftWebOptions(sqlite3Wasm: Uri.parse('sqlite3.wasm'), driftWorker: Uri.parse('drift_worker.js')),
+      web: DriftWebOptions(
+        sqlite3Wasm: Uri.parse('sqlite3.wasm'),
+        driftWorker: Uri.parse('drift_worker.js'),
+      ),
     ),
   ) {
     driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;

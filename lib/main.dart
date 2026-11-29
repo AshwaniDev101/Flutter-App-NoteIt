@@ -12,6 +12,13 @@ import 'package:noteit/features/reminder/reminder_manager.dart';
 import 'package:noteit/features/tray/window_tray.dart';
 import 'package:noteit/core/helpers/platform_helper.dart';
 
+
+// flutter run --profile
+
+// flutter build apk --release --target-platform android-arm64
+// adb install -r build/app/outputs/flutter-apk/app-release.apk
+
+
 // Window Release : flutter build windows
 // Android Release : flutter run --release
 // Built location: build\windows\x64\runner\Release\noteit.exe

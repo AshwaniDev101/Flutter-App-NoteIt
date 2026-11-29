@@ -133,14 +133,18 @@ class DesktopListPanel extends ConsumerWidget {
               appBar: PreferredSize(
                 preferredSize: const Size.fromHeight(kToolbarHeight),
                 child: homeState.isSelectMode
-                    ? const DragToMoveArea(child: TopSelectModeAppBar())
+                    ? (PlatformHelper.isNativeDesktop
+                        ? const DragToMoveArea(child: TopSelectModeAppBar())
+                        : const TopSelectModeAppBar())
                     : AppBar(
-                        flexibleSpace: DragToMoveArea(
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            child: const SizedBox.expand(),
-                          ),
-                        ),
+                        flexibleSpace: PlatformHelper.isNativeDesktop
+                            ? DragToMoveArea(
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  child: const SizedBox.expand(),
+                                ),
+                              )
+                            : null,
                         backgroundColor: Colors.transparent,
                         leading: const DrawerMenuButton(),
                         elevation: 0,
