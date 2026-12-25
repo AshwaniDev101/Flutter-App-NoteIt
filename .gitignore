@@ -49,3 +49,4 @@ app.*.map.json
 /docs/terminal_commands.txt
 # Widget Preview related
 .widget_preview/
+/test/

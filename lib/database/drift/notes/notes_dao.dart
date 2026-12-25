@@ -553,8 +553,38 @@ class NotesDao extends DatabaseAccessor<LocalDatabase> with _$NotesDaoMixin {
   /// Helper to safely parse incoming network timestamps
   DateTime? _parseNetworkTimestamp(dynamic timestamp) => TimeHelper.parseToUtcDateTime(timestamp);
 
-  /// MERGE: Upsert notes pulled down from Firebase OR Local Wi-Fi
-  Future<void> upsertNoteFromCloud(Map<String, dynamic> incomingData) async {
+  /// MERGE: Upsert notes pulled down from Firebase Cloud Sync
+  Future<void> upsertNoteFromCloud(Map<String, dynamic> incomingData) {
+    return _upsertNoteFromNetwork(incomingData, isCloud: true);
+  }
+
+  /// MERGE: Upsert notes pulled down from Local Wi-Fi P2P Sync
+  Future<void> upsertNoteFromLocal(Map<String, dynamic> incomingData) {
+    return _upsertNoteFromNetwork(incomingData, isCloud: false);
+  }
+
+  Value<String?> _nullableStringField(Map<String, dynamic> data, String key) {
+    if (!data.containsKey(key)) return const Value.absent();
+    final value = data[key];
+    if (value == null || value is String) return Value(value as String?);
+    return const Value.absent();
+  }
+
+  Value<DateTime?> _nullableDateField(Map<String, dynamic> data, String key) {
+    if (!data.containsKey(key)) return const Value.absent();
+    final value = data[key];
+    if (value == null) return const Value(null);
+    final parsed = _parseNetworkTimestamp(value);
+    return parsed != null ? Value(parsed) : const Value.absent();
+  }
+
+  /// Shared network merge path for Cloud and Local Wi-Fi sync so both channels
+  /// persist the exact same columns (including encryption and reminder metadata).
+  Future<void> _upsertNoteFromNetwork(
+    Map<String, dynamic> incomingData, {
+    required bool isCloud,
+  }) async {
+    final sourceLabel = isCloud ? 'cloud' : 'local Wi-Fi';
     final incomingUuid = incomingData['uuid'] as String;
     final isHardDeleted = incomingData['isHardDeleted'] as bool? ?? false;
 
@@ -572,36 +602,65 @@ class NotesDao extends DatabaseAccessor<LocalDatabase> with _$NotesDaoMixin {
           existingNote: existingNote,
         )) {
           await deleteNote(incomingUuid);
-          AppLogger.d("NotesDao: Hard-deleted local note $incomingUuid due to incoming cloud tombstone.");
+          AppLogger.d("NotesDao: Hard-deleted local note $incomingUuid due to incoming $sourceLabel tombstone.");
         } else {
-          AppLogger.d("NotesDao: Ignored incoming cloud tombstone for note $incomingUuid. Local edits are newer.");
+          AppLogger.d("NotesDao: Ignored incoming $sourceLabel tombstone for note $incomingUuid. Local edits are newer.");
         }
       }
       return;
     }
 
     final incomingUpdatedAt = _parseNetworkTimestamp(incomingData['updatedAt']) ?? DateTime.now().toUtc();
+    final incomingLockedAt = _parseNetworkTimestamp(incomingData['lockedAt']);
+
+    final hasEncryptedPayload =
+        incomingData['encryptedPayload'] is String && (incomingData['encryptedPayload'] as String).isNotEmpty;
+    final hasEncryptionIv =
+        incomingData['encryptionIv'] is String && (incomingData['encryptionIv'] as String).isNotEmpty;
+    if (incomingLockedAt != null && (!hasEncryptedPayload || !hasEncryptionIv)) {
+      AppLogger.w(
+        "NotesDao: Incoming locked note $incomingUuid from $sourceLabel is missing encryptedPayload or encryptionIv.",
+      );
+    }
 
     final noteCompanion = NotesCompanion(
       uuid: Value(incomingUuid),
       title: Value(incomingData['title'] as String),
       content: Value(incomingData['content'] as String),
       color: Value(incomingData['color'] as int? ?? 0xFFFFFFFF),
+      schemaVersion: incomingData['schemaVersion'] is int
+          ? Value(incomingData['schemaVersion'] as int)
+          : const Value.absent(),
+      contentVersion: incomingData['contentVersion'] is int
+          ? Value(incomingData['contentVersion'] as int)
+          : const Value.absent(),
 
       // UX Timestamps parsed from network payload
       pinnedAt: Value(_parseNetworkTimestamp(incomingData['pinnedAt'])),
       archivedAt: Value(_parseNetworkTimestamp(incomingData['archivedAt'])),
-      lockedAt: Value(_parseNetworkTimestamp(incomingData['lockedAt'])),
+      lockedAt: _nullableDateField(incomingData, 'lockedAt'),
+
+      // Encryption fields for locked notes (Value(null) clears on remote unlock;
+      // Value.absent() preserves local ciphertext if a legacy payload omits keys)
+      encryptedPayload: _nullableStringField(incomingData, 'encryptedPayload'),
+      encryptionIv: _nullableStringField(incomingData, 'encryptionIv'),
+
+      cloudAttachmentUrl: _nullableStringField(incomingData, 'cloudAttachmentUrl'),
 
       folderId: Value(incomingData['folderId'] as String?),
       tags: Value(incomingData['tags'] as String?),
       creationPlatform: Value(incomingData['creationPlatform'] as String?),
       creationDevice: Value(incomingData['creationDevice'] as String?),
+      lastEditedPlatform: _nullableStringField(incomingData, 'lastEditedPlatform'),
+      lastEditedDevice: _nullableStringField(incomingData, 'lastEditedDevice'),
+      deletedPlatform: _nullableStringField(incomingData, 'deletedPlatform'),
+      deletedDevice: _nullableStringField(incomingData, 'deletedDevice'),
+      ownerUid: _nullableStringField(incomingData, 'ownerUid'),
 
       deletedAt: Value(_parseNetworkTimestamp(incomingData['deletedAt'])),
-      reminderAt: incomingData['reminderAt'] != null
-          ? Value(_parseNetworkTimestamp(incomingData['reminderAt'])!)
-          : const Value.absent(),
+      reminderAt: _nullableDateField(incomingData, 'reminderAt'),
+      reminderRepeatMode: _nullableStringField(incomingData, 'reminderRepeatMode'),
+      reminderCustomDays: _nullableStringField(incomingData, 'reminderCustomDays'),
 
       updatedAt: Value(incomingUpdatedAt),
       createdAt: Value(_parseNetworkTimestamp(incomingData['createdAt']) ?? DateTime.now().toUtc()),
@@ -610,71 +669,9 @@ class NotesDao extends DatabaseAccessor<LocalDatabase> with _$NotesDaoMixin {
       updateCounter: Value(incomingData['updateCounter'] as int? ?? 1),
       hlc: Value(incomingData['hlc'] as String?),
 
-      // CRITICAL: Mark synced for Cloud, but keep pending for Local Wi-Fi
-      cloudSyncStatus: const Value(1),
-      localSyncStatus: const Value(0),
-    );
-
-    await _executeUpsert(incomingUuid, incomingData, noteCompanion);
-  }
-
-  /// MERGE: Upsert notes pulled down from Local Wi-Fi
-  Future<void> upsertNoteFromLocal(Map<String, dynamic> incomingData) async {
-    final incomingUuid = incomingData['uuid'] as String;
-    final isHardDeleted = incomingData['isHardDeleted'] as bool? ?? false;
-
-    if (isHardDeleted) {
-      final existingNote = await (select(notes)..where((t) => t.uuid.equals(incomingUuid))).getSingleOrNull();
-      if (existingNote != null) {
-        final incomingUpdateCounter = incomingData['updateCounter'] as int? ?? 1;
-        final incomingUpdatedAt = _parseNetworkTimestamp(incomingData['updatedAt']) ?? DateTime.now().toUtc();
-        final incomingHlc = incomingData['hlc'] as String?;
-
-        if (_shouldOverwriteLocalNote(
-          incomingUpdateCounter: incomingUpdateCounter,
-          incomingUpdatedAt: incomingUpdatedAt,
-          incomingHlc: incomingHlc,
-          existingNote: existingNote,
-        )) {
-          await deleteNote(incomingUuid);
-          AppLogger.d("NotesDao: Hard-deleted local note $incomingUuid due to incoming local Wi-Fi tombstone.");
-        } else {
-          AppLogger.d("NotesDao: Ignored incoming local Wi-Fi tombstone for note $incomingUuid. Local edits are newer.");
-        }
-      }
-      return;
-    }
-
-    final incomingUpdatedAt = _parseNetworkTimestamp(incomingData['updatedAt']) ?? DateTime.now().toUtc();
-
-    final noteCompanion = NotesCompanion(
-      uuid: Value(incomingUuid),
-      title: Value(incomingData['title'] as String),
-      content: Value(incomingData['content'] as String),
-      color: Value(incomingData['color'] as int? ?? 0xFFFFFFFF),
-
-      pinnedAt: Value(_parseNetworkTimestamp(incomingData['pinnedAt'])),
-      archivedAt: Value(_parseNetworkTimestamp(incomingData['archivedAt'])),
-      lockedAt: Value(_parseNetworkTimestamp(incomingData['lockedAt'])),
-
-      folderId: Value(incomingData['folderId'] as String?),
-      tags: Value(incomingData['tags'] as String?),
-      creationPlatform: Value(incomingData['creationPlatform'] as String?),
-      creationDevice: Value(incomingData['creationDevice'] as String?),
-
-      deletedAt: Value(_parseNetworkTimestamp(incomingData['deletedAt'])),
-      reminderAt: incomingData['reminderAt'] != null
-          ? Value(_parseNetworkTimestamp(incomingData['reminderAt'])!)
-          : const Value.absent(),
-
-      updatedAt: Value(incomingUpdatedAt),
-      createdAt: Value(_parseNetworkTimestamp(incomingData['createdAt']) ?? DateTime.now().toUtc()),
-      updateCounter: Value(incomingData['updateCounter'] as int? ?? 1),
-      hlc: Value(incomingData['hlc'] as String?),
-
-      // INVERTED: Mark synced for Local Wi-Fi, but keep pending for Cloud
-      cloudSyncStatus: const Value(0),
-      localSyncStatus: const Value(1),
+      // Mark synced for the source channel, keep pending for the opposite channel
+      cloudSyncStatus: Value(isCloud ? 1 : 0),
+      localSyncStatus: Value(isCloud ? 0 : 1),
     );
 
     await _executeUpsert(incomingUuid, incomingData, noteCompanion);

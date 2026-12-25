@@ -80,6 +80,11 @@ class LocalDatabase extends _$LocalDatabase {
     driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
   }
 
+  @visibleForTesting
+  LocalDatabase.forTesting(super.executor) {
+    driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+  }
+
   @override
   int get schemaVersion => 1;
 }

@@ -26,6 +26,8 @@ import 'package:noteit/core/helpers/platform_helper.dart';
 // Build drift db : dart run build_runner build -d
 // Drift database location Windows : appdata\app-name\my_notes_db.sqlite
 
+// Logcat filtter 'tag~:"^flutter$"'
+
 Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
 
