@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:noteit/core/network/network_reachability_service.dart';
 import 'package:noteit/core/sync/sync_orchestrator.dart';
@@ -20,6 +21,16 @@ final cloudSyncServiceProvider = Provider<CloudSyncService>((ref) {
   return CloudSyncService(ref);
 });
 
+class _SyncPipelineOutcome {
+  final bool hasAnyFailure;
+  final bool hasConnectivityFailure;
+
+  const _SyncPipelineOutcome({
+    required this.hasAnyFailure,
+    required this.hasConnectivityFailure,
+  });
+}
+
 class CloudSyncService {
   final Ref ref;
   bool _isRunning = false;
@@ -37,6 +48,37 @@ class CloudSyncService {
       ];
 
   CloudSyncService(this.ref);
+
+  /// Computes the next safe server-timestamp watermark for a workspace from its Stage 2 pulls.
+  /// Returns `null` if any pull failed, had document merge errors, or contained no newer
+  /// server-confirmed `cloudUpdatedAt` timestamp.
+  @visibleForTesting
+  static int? computeNextWatermark({
+    required int currentWatermarkMs,
+    required List<CloudPullResult> stage2PullResults,
+  }) {
+    if (stage2PullResults.isEmpty) return null;
+
+    int? maxServerMs;
+    for (final result in stage2PullResults) {
+      if (!result.isClean) return null;
+      final ts = result.maxServerTimestampMs;
+      if (ts != null && (maxServerMs == null || ts > maxServerMs)) {
+        maxServerMs = ts;
+      }
+    }
+
+    if (maxServerMs == null || maxServerMs <= currentWatermarkMs) return null;
+    return maxServerMs;
+  }
+
+  static bool _isConnectivityError(Object? error) {
+    if (error is TimeoutException) return true;
+    if (error is FirebaseException) {
+      return error.code == 'unavailable' || error.code == 'deadline-exceeded';
+    }
+    return false;
+  }
 
   void start() {
     final user = ref.read(authStateProvider).value;
@@ -177,38 +219,58 @@ class CloudSyncService {
     }
 
     try {
-      await _performSyncPipeline(firebaseDb, activeWorkspace, isUserInitiated).timeout(
+      final outcome = await _performSyncPipeline(firebaseDb, activeWorkspace, isUserInitiated).timeout(
         const Duration(seconds: 30),
         onTimeout: () {
           throw TimeoutException("Cloud sync pipeline timed out after 30 seconds due to network unreachability.");
         },
       );
-      ref.read(networkReachabilityProvider.notifier).setConnected(true);
+      if (outcome.hasConnectivityFailure) {
+        ref.read(networkReachabilityProvider.notifier).setConnected(false);
+      } else if (!outcome.hasAnyFailure) {
+        ref.read(networkReachabilityProvider.notifier).setConnected(true);
+      }
     } on TimeoutException catch (_) {
       AppLogger.w("CloudSyncService: Sync pipeline timed out! Marking No Internet state.");
       ref.read(networkReachabilityProvider.notifier).setConnected(false);
     } catch (e, st) {
       AppLogger.e("CloudSyncService: Error executing full sync", error: e, stack: st);
+      if (_isConnectivityError(e)) {
+        ref.read(networkReachabilityProvider.notifier).setConnected(false);
+      }
     } finally {
       _isExecutingFullSync = false;
       ref.read(isSyncingProvider.notifier).setSyncing(false);
     }
   }
 
-  Future<void> _performSyncPipeline(
+  Future<_SyncPipelineOutcome> _performSyncPipeline(
     NoteFirestoreDatabase firebaseDb,
     Workspace activeWorkspace,
     bool isUserInitiated,
   ) async {
     final prefs = ref.read(sharedPreferenceProvider);
-    final lastSyncTime = prefs.lastCloudSyncTime;
+    final lastSyncTime = prefs.getLastCloudSyncTimeForWorkspace(activeWorkspace.id);
     int totalItemsTransferred = 0;
+    bool hasAnyFailure = false;
+    bool hasConnectivityFailure = false;
 
     // STAGE 1: WORKSPACE MANIFEST SYNC (Level 0)
     final workspaceProcessor = ref.read(cloudWorkspaceProcessorProvider);
-    final pushedWorkspaces = await workspaceProcessor.pushPendingChanges(firebaseDb);
-    final pulledWorkspaces = await workspaceProcessor.pullRemoteChanges(firebaseDb, lastSyncTime);
-    totalItemsTransferred += pushedWorkspaces + pulledWorkspaces;
+    try {
+      final pushedWorkspaces = await workspaceProcessor.pushPendingChanges(firebaseDb);
+      totalItemsTransferred += pushedWorkspaces;
+    } catch (e) {
+      hasAnyFailure = true;
+      if (_isConnectivityError(e)) hasConnectivityFailure = true;
+    }
+
+    final wsPullResult = await workspaceProcessor.pullRemoteChanges(firebaseDb, lastSyncTime);
+    totalItemsTransferred += wsPullResult.mergedCount;
+    if (!wsPullResult.isClean) {
+      hasAnyFailure = true;
+      if (_isConnectivityError(wsPullResult.error)) hasConnectivityFailure = true;
+    }
 
     // Validate remote password marker trapdoor
     final masterKeyBytes = ref.read(lockManagerProvider).masterKeyBytes;
@@ -229,21 +291,52 @@ class CloudSyncService {
     final activeWorkspaceProcessors = _processors.where((p) => p.dependencyLevel > 0).toList()
       ..sort((a, b) => a.dependencyLevel.compareTo(b.dependencyLevel));
 
-    for (final processor in activeWorkspaceProcessors) {
-      final pushed = await processor.pushPendingChanges(firebaseDb, targetWorkspaceId: activeWorkspace.id);
-      final pulled = await processor.pullRemoteChanges(firebaseDb, lastSyncTime, targetWorkspaceId: activeWorkspace.id);
+    final stage2PullResults = <CloudPullResult>[];
 
-      final stageTransferred = pushed + pulled;
+    for (final processor in activeWorkspaceProcessors) {
+      int pushed = 0;
+      try {
+        pushed = await processor.pushPendingChanges(firebaseDb, targetWorkspaceId: activeWorkspace.id);
+      } catch (e) {
+        hasAnyFailure = true;
+        if (_isConnectivityError(e)) hasConnectivityFailure = true;
+      }
+
+      final pullResult = await processor.pullRemoteChanges(
+        firebaseDb,
+        lastSyncTime,
+        targetWorkspaceId: activeWorkspace.id,
+      );
+      stage2PullResults.add(pullResult);
+      if (!pullResult.isClean) {
+        hasAnyFailure = true;
+        if (_isConnectivityError(pullResult.error)) hasConnectivityFailure = true;
+      }
+
+      final stageTransferred = pushed + pullResult.mergedCount;
       if (stageTransferred > 0 && totalItemsTransferred == 0 && !isUserInitiated) {
         ref.read(isSyncingProvider.notifier).setSyncing(true);
       }
       totalItemsTransferred += stageTransferred;
     }
 
-    // UPDATE GLOBAL LAST SYNC TIMESTAMP
-    final now = DateTime.now().millisecondsSinceEpoch;
-    await prefs.setLastCloudSyncTime(now);
+    // UPDATE PER-WORKSPACE WATERMARK ONLY ON CLEAN STAGE 2 PULLS USING SERVER TIMESTAMP
+    final nextWatermarkMs = computeNextWatermark(
+      currentWatermarkMs: lastSyncTime,
+      stage2PullResults: stage2PullResults,
+    );
+    final isSameWorkspace = ref.read(activeWorkspaceProvider).id == activeWorkspace.id;
+    if (isSameWorkspace && nextWatermarkMs != null) {
+      await prefs.setLastCloudSyncTimeForWorkspace(activeWorkspace.id, nextWatermarkMs);
+      AppLogger.d("CloudSyncService: Advanced sync watermark for workspace ${activeWorkspace.id} to server timestamp $nextWatermarkMs.");
+    } else if (hasAnyFailure) {
+      AppLogger.w("CloudSyncService: Keeping watermark at $lastSyncTime for workspace ${activeWorkspace.id} due to sync failures.");
+    }
 
-    AppLogger.d("CloudSyncService: Prioritized sync completed successfully for active workspace ${activeWorkspace.name} (Total items transferred: $totalItemsTransferred).");
+    AppLogger.d("CloudSyncService: Prioritized sync completed for active workspace ${activeWorkspace.name} (Total items transferred: $totalItemsTransferred, hasAnyFailure: $hasAnyFailure).");
+    return _SyncPipelineOutcome(
+      hasAnyFailure: hasAnyFailure,
+      hasConnectivityFailure: hasConnectivityFailure,
+    );
   }
 }

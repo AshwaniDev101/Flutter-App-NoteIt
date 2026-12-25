@@ -47,28 +47,53 @@ class CloudFolderProcessor extends CloudEntityProcessor {
       return pendingFolders.length;
     } catch (e, st) {
       AppLogger.e('CloudFolderProcessor: Failed to push pending folders for workspace $wsId', error: e, stack: st);
-      return 0;
+      rethrow;
     }
   }
 
   @override
-  Future<int> pullRemoteChanges(NoteFirestoreDatabase firebaseDb, int lastSyncTime, {String? targetWorkspaceId}) async {
+  Future<CloudPullResult> pullRemoteChanges(
+    NoteFirestoreDatabase firebaseDb,
+    int lastSyncTime, {
+    String? targetWorkspaceId,
+  }) async {
     final wsId = targetWorkspaceId ?? firebaseDb.workspaceId;
     try {
       final remoteDocs = await firebaseDb.pullChanges('folders', lastSyncTime, targetWorkspaceId: targetWorkspaceId);
       if (remoteDocs.isEmpty) {
         AppLogger.d('CloudFolderProcessor: No remote folders found since lastSyncTime: $lastSyncTime for workspace $wsId.');
-        return 0;
+        return const CloudPullResult();
       }
+
+      int mergedCount = 0;
+      int failedCount = 0;
+      int? maxServerTimestampMs;
+
       for (final doc in remoteDocs) {
+        final ts = CloudEntityProcessor.extractServerTimestampMs(doc);
+        if (ts != null && (maxServerTimestampMs == null || ts > maxServerTimestampMs)) {
+          maxServerTimestampMs = ts;
+        }
         final data = doc.data();
-        await processIncomingCloudItem(data, targetWorkspaceId: targetWorkspaceId);
+        try {
+          await _mergeIncomingFolder(data, targetWorkspaceId: targetWorkspaceId);
+          mergedCount++;
+        } catch (e, st) {
+          failedCount++;
+          AppLogger.e('CloudFolderProcessor: Failed to process incoming cloud folder ${data['uuid']}', error: e, stack: st);
+        }
       }
-      AppLogger.d('CloudFolderProcessor: Pulled and merged ${remoteDocs.length} folders from cloud for workspace $wsId.');
-      return remoteDocs.length;
+
+      AppLogger.d('CloudFolderProcessor: Pulled $mergedCount folders (failed: $failedCount) from cloud for workspace $wsId.');
+      return CloudPullResult(
+        mergedCount: mergedCount,
+        failedCount: failedCount,
+        maxServerTimestampMs: maxServerTimestampMs,
+        succeeded: true,
+      );
     } catch (e, st) {
       AppLogger.e('CloudFolderProcessor: Failed to pull remote folders for workspace $wsId', error: e, stack: st);
-      return 0;
+      return CloudPullResult(succeeded: false, error: e);
     }
   }
 
@@ -83,11 +108,24 @@ class CloudFolderProcessor extends CloudEntityProcessor {
         return;
       }
 
-      final foldersDao = ref.read(foldersDaoProvider);
-      await foldersDao.upsertFolderFromCloud(data);
-      AppLogger.d('CloudFolderProcessor: Merged folder ${data['uuid']} (${data['name']})');
+      await _mergeIncomingFolder(data, targetWorkspaceId: targetWorkspaceId);
     } catch (e, st) {
       AppLogger.e('CloudFolderProcessor: Failed to process incoming cloud folder ${data['uuid']}', error: e, stack: st);
     }
+  }
+
+  Future<void> _mergeIncomingFolder(Map<String, dynamic> data, {String? targetWorkspaceId}) async {
+    final activeWorkspace = ref.read(activeWorkspaceProvider);
+    final itemWorkspaceId = targetWorkspaceId ?? activeWorkspace.id;
+
+    if (itemWorkspaceId != activeWorkspace.id) {
+      throw StateError(
+        'Skipped incoming folder ${data['uuid']} because item workspace ($itemWorkspaceId) != active workspace (${activeWorkspace.id})',
+      );
+    }
+
+    final foldersDao = ref.read(foldersDaoProvider);
+    await foldersDao.upsertFolderFromCloud(data);
+    AppLogger.d('CloudFolderProcessor: Merged folder ${data['uuid']} (${data['name']})');
   }
 }

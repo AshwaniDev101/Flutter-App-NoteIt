@@ -80,6 +80,13 @@ class SharedPreferenceManager {
   Future<bool> clearSyncTime() => _sync.clearSyncTime();
   int get lastCloudSyncTime => _sync.lastCloudSyncTime;
   Future<bool> setLastCloudSyncTime(int timestamp) => _sync.setLastCloudSyncTime(timestamp);
+  int getLastCloudSyncTimeForWorkspace(String workspaceId) =>
+      _sync.getLastCloudSyncTimeForWorkspace(workspaceId);
+  Future<bool> setLastCloudSyncTimeForWorkspace(String workspaceId, int timestamp) =>
+      _sync.setLastCloudSyncTimeForWorkspace(workspaceId, timestamp);
+  bool get hasCompletedInitialManifestPush => _sync.hasCompletedInitialManifestPush;
+  Future<bool> setInitialManifestPushCompleted(bool completed) =>
+      _sync.setInitialManifestPushCompleted(completed);
 
   // =========================================================================
   // 2. THEME & INTERFACE METHODS

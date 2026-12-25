@@ -48,28 +48,53 @@ class CloudNoteProcessor extends CloudEntityProcessor {
       return pendingNotes.length;
     } catch (e, st) {
       AppLogger.e('CloudNoteProcessor: Failed to push pending notes for workspace $wsId', error: e, stack: st);
-      return 0;
+      rethrow;
     }
   }
 
   @override
-  Future<int> pullRemoteChanges(NoteFirestoreDatabase firebaseDb, int lastSyncTime, {String? targetWorkspaceId}) async {
+  Future<CloudPullResult> pullRemoteChanges(
+    NoteFirestoreDatabase firebaseDb,
+    int lastSyncTime, {
+    String? targetWorkspaceId,
+  }) async {
     final wsId = targetWorkspaceId ?? firebaseDb.workspaceId;
     try {
       final remoteDocs = await firebaseDb.pullChanges('notes', lastSyncTime, targetWorkspaceId: targetWorkspaceId);
       if (remoteDocs.isEmpty) {
         AppLogger.d('CloudNoteProcessor: No remote notes found since lastSyncTime: $lastSyncTime for workspace $wsId.');
-        return 0;
+        return const CloudPullResult();
       }
+
+      int mergedCount = 0;
+      int failedCount = 0;
+      int? maxServerTimestampMs;
+
       for (final doc in remoteDocs) {
+        final ts = CloudEntityProcessor.extractServerTimestampMs(doc);
+        if (ts != null && (maxServerTimestampMs == null || ts > maxServerTimestampMs)) {
+          maxServerTimestampMs = ts;
+        }
         final data = doc.data();
-        await processIncomingCloudItem(data, targetWorkspaceId: targetWorkspaceId);
+        try {
+          await _mergeIncomingNote(data, targetWorkspaceId: targetWorkspaceId);
+          mergedCount++;
+        } catch (e, st) {
+          failedCount++;
+          AppLogger.e('CloudNoteProcessor: Failed to process incoming cloud note ${data['uuid']}', error: e, stack: st);
+        }
       }
-      AppLogger.d('CloudNoteProcessor: Pulled and merged ${remoteDocs.length} notes from cloud for workspace $wsId.');
-      return remoteDocs.length;
+
+      AppLogger.d('CloudNoteProcessor: Pulled $mergedCount notes (failed: $failedCount) from cloud for workspace $wsId.');
+      return CloudPullResult(
+        mergedCount: mergedCount,
+        failedCount: failedCount,
+        maxServerTimestampMs: maxServerTimestampMs,
+        succeeded: true,
+      );
     } catch (e, st) {
       AppLogger.e('CloudNoteProcessor: Failed to pull remote notes for workspace $wsId', error: e, stack: st);
-      return 0;
+      return CloudPullResult(succeeded: false, error: e);
     }
   }
 
@@ -84,12 +109,25 @@ class CloudNoteProcessor extends CloudEntityProcessor {
         return;
       }
 
-      final notesDao = ref.read(notesDaoProvider);
-      await notesDao.upsertNoteFromCloud(data);
-      AppLogger.d('CloudNoteProcessor: Merged note ${data['uuid']} (${data['title']})');
+      await _mergeIncomingNote(data, targetWorkspaceId: targetWorkspaceId);
     } catch (e, st) {
       AppLogger.e('CloudNoteProcessor: Failed to process incoming cloud note ${data['uuid']}', error: e, stack: st);
     }
+  }
+
+  Future<void> _mergeIncomingNote(Map<String, dynamic> data, {String? targetWorkspaceId}) async {
+    final activeWorkspace = ref.read(activeWorkspaceProvider);
+    final itemWorkspaceId = targetWorkspaceId ?? activeWorkspace.id;
+
+    if (itemWorkspaceId != activeWorkspace.id) {
+      throw StateError(
+        'Skipped incoming note ${data['uuid']} because item workspace ($itemWorkspaceId) != active workspace (${activeWorkspace.id})',
+      );
+    }
+
+    final notesDao = ref.read(notesDaoProvider);
+    await notesDao.upsertNoteFromCloud(data);
+    AppLogger.d('CloudNoteProcessor: Merged note ${data['uuid']} (${data['title']})');
   }
 
   /// Device B Password Trapdoor: Validates password against remote validation marker

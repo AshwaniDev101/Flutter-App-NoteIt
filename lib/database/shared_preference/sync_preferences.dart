@@ -17,6 +17,9 @@ class SyncPreferences {
   static const String _keyHostUuid = 'host_uuid';
   static const String _keyLastSyncTime = 'last_sync_time';
   static const String _keyLastCloudSyncTime = 'last_cloud_sync_time';
+  static const String _keyInitialManifestPushCompleted = 'initial_manifest_push_completed';
+
+  static String _workspaceCloudSyncKey(String workspaceId) => 'last_cloud_sync_time_$workspaceId';
 
   SyncMode get syncMode {
     final modeName = _prefs.getString(_keySyncMode) ?? SyncMode.offline.name;
@@ -88,5 +91,19 @@ class SyncPreferences {
 
   Future<bool> setLastCloudSyncTime(int timestamp) async {
     return await _prefs.setInt(_keyLastCloudSyncTime, timestamp);
+  }
+
+  int getLastCloudSyncTimeForWorkspace(String workspaceId) =>
+      _prefs.getInt(_workspaceCloudSyncKey(workspaceId)) ?? 0;
+
+  Future<bool> setLastCloudSyncTimeForWorkspace(String workspaceId, int timestamp) async {
+    return await _prefs.setInt(_workspaceCloudSyncKey(workspaceId), timestamp);
+  }
+
+  bool get hasCompletedInitialManifestPush =>
+      _prefs.getBool(_keyInitialManifestPushCompleted) ?? false;
+
+  Future<bool> setInitialManifestPushCompleted(bool completed) async {
+    return await _prefs.setBool(_keyInitialManifestPushCompleted, completed);
   }
 }
