@@ -2,15 +2,19 @@ import 'package:flutter/foundation.dart';
 
 /// Hybrid Logical Clock (HLC) helper for NoteIt.
 ///
-/// Combines physical UTC wall clock time, a logical monotonic counter,
-/// and a unique device identifier into a sortable string:
-/// `2026-03-30T15:00:00.000Z_000001_DESKTOP-ABC`
+/// Combines physical UTC wall clock time (fixed 6-digit microsecond precision),
+/// a logical monotonic counter, and a unique device identifier into a sortable string:
+/// `2026-03-30T15:00:00.000000Z_000001_DESKTOP-ABC`
 ///
-/// Lexicographical string comparison on HLC strings provides a total ordering
-/// that guarantees deterministic Last-Write-Wins (LWW) conflict resolution
-/// without relying strictly on physical system clocks.
+/// Using fixed-width fractional digits guarantees identical lexicographical
+/// ordering across Dart VM (Android/iOS/Desktop) and Web (where
+/// `DateTime.toIso8601String()` otherwise truncates to 3-digit milliseconds).
 @immutable
 class Hlc implements Comparable<Hlc> {
+  static final RegExp _utcIsoRegex = RegExp(
+    r'^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2})(?:\.(\d+))?Z$',
+  );
+
   final DateTime physicalTime;
   final int counter;
   final String deviceId;
@@ -21,9 +25,43 @@ class Hlc implements Comparable<Hlc> {
     required this.deviceId,
   });
 
-  /// Formats the HLC into a standardized, sortable string.
+  /// Formats [dateTime] in UTC with fixed 6-digit microsecond precision:
+  /// `YYYY-MM-DDTHH:MM:SS.uuuuuuZ`.
+  static String formatTimestamp(DateTime dateTime) {
+    final utc = dateTime.toUtc();
+    final year = utc.year.toString().padLeft(4, '0');
+    final month = utc.month.toString().padLeft(2, '0');
+    final day = utc.day.toString().padLeft(2, '0');
+    final hour = utc.hour.toString().padLeft(2, '0');
+    final minute = utc.minute.toString().padLeft(2, '0');
+    final second = utc.second.toString().padLeft(2, '0');
+    final micros = (utc.millisecond * 1000 + utc.microsecond).toString().padLeft(6, '0');
+    return '$year-$month-${day}T$hour:$minute:$second.${micros}Z';
+  }
+
+  /// Normalizes a legacy UTC HLC string (e.g. 0- or 3-digit fractional seconds)
+  /// to fixed 6-digit microsecond precision for safe lexicographical comparison.
+  static String? _normalizePackedHlc(String hlcString) {
+    final parts = hlcString.split('_');
+    if (parts.length < 3) return null;
+
+    final match = _utcIsoRegex.firstMatch(parts[0]);
+    if (match == null) return null;
+
+    final counter = int.tryParse(parts[1]);
+    if (counter == null) return null;
+
+    final base = match.group(1)!;
+    final fraction = match.group(2) ?? '';
+    final fixedMicros = fraction.padRight(6, '0').substring(0, 6);
+    final paddedCounter = counter.toString().padLeft(6, '0');
+    final deviceId = parts.sublist(2).join('_');
+    return '$base.${fixedMicros}Z_${paddedCounter}_$deviceId';
+  }
+
+  /// Formats the HLC into a standardized, fixed-width sortable string.
   String pack() {
-    final isoString = physicalTime.toUtc().toIso8601String();
+    final isoString = formatTimestamp(physicalTime);
     final paddedCounter = counter.toString().padLeft(6, '0');
     final sanitizedDeviceId = deviceId.replaceAll('_', '-');
     return '${isoString}_${paddedCounter}_$sanitizedDeviceId';
@@ -78,12 +116,27 @@ class Hlc implements Comparable<Hlc> {
     }
   }
 
-  /// Compares two HLC strings lexicographically.
+  /// Compares two HLC strings deterministically.
+  /// Normalizes UTC fractional precision so legacy 0-/3-digit Web strings
+  /// sort accurately against 6-digit VM strings.
   /// Returns > 0 if [hlcA] is newer than [hlcB].
   static int compareStrings(String? hlcA, String? hlcB) {
     if (hlcA == null && hlcB == null) return 0;
     if (hlcA == null) return -1;
     if (hlcB == null) return 1;
+
+    final normA = _normalizePackedHlc(hlcA);
+    final normB = _normalizePackedHlc(hlcB);
+    if (normA != null && normB != null) {
+      return normA.compareTo(normB);
+    }
+
+    final parsedA = parse(hlcA);
+    final parsedB = parse(hlcB);
+    if (parsedA != null && parsedB != null) {
+      return parsedA.compareTo(parsedB);
+    }
+
     return hlcA.compareTo(hlcB);
   }
 
