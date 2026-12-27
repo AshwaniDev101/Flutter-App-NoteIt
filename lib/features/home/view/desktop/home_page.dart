@@ -142,6 +142,7 @@ class _DesktopHomePageState extends ConsumerState<DesktopHomePanel> {
       updateCounter: 1,
       cloudSyncStatus: 0,
       localSyncStatus: 0,
+      localSeq: 0,
     );
 
     // Wrap the raw Note inside your new class

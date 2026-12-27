@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:noteit/core/config/config.dart';
 import 'package:noteit/core/crypto/crypto_engine.dart';
 import 'package:noteit/core/crypto/secure_storage_manager.dart';
 import 'package:noteit/core/sync/sync_engine.dart';
@@ -12,9 +13,24 @@ import 'package:noteit/features/local_sync/data/processors/sync_entity_processor
 import 'package:noteit/features/local_sync/data/providers/local_sync_session_manager.dart';
 import 'package:noteit/features/local_sync/data/providers/sync_client_provider.dart';
 import 'package:noteit/features/workspace/providers/active_workspace_provider.dart';
+import 'package:uuid/uuid.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 import 'package:noteit/core/util/logger.dart';
+
+class _InFlightBatch {
+  final String entityName;
+  final String peerUuid;
+  final int batchMaxSeq;
+  final bool hasMore;
+
+  const _InFlightBatch({
+    required this.entityName,
+    required this.peerUuid,
+    required this.batchMaxSeq,
+    required this.hasMore,
+  });
+}
 
 enum SyncConnectionState {
   disconnected,
@@ -42,6 +58,11 @@ class LocalSyncNotifier extends Notifier<SyncConnectionState> {
   bool _isPeerVerified = false;
   bool _isStopping = false;
 
+  final Map<String, _InFlightBatch> _inFlightBatches = {};
+  final Set<String> _inFlightEntities = {};
+  bool _needsFollowupBroadcast = false;
+  static const _uuid = Uuid();
+
   int get latencyMs => _latencyMs;
 
   List<SyncEntityProcessor> get _processors => [
@@ -66,6 +87,9 @@ class LocalSyncNotifier extends Notifier<SyncConnectionState> {
     _lastActivityTime = null;
     _latencyMs = 0;
     _isPeerVerified = false;
+    _inFlightBatches.clear();
+    _inFlightEntities.clear();
+    _needsFollowupBroadcast = false;
 
     if (_probeCompleter != null && !_probeCompleter!.isCompleted) {
       _probeCompleter!.complete(false);
@@ -229,7 +253,8 @@ class LocalSyncNotifier extends Notifier<SyncConnectionState> {
     }
   }
 
-  /// Broadcast pending local changes across all entity processors in dependency order (Folders -> Notes)
+  /// Broadcast pending local changes across all entity processors in dependency order
+  /// (Folders -> Notes) using each peer's monotonic `localSeq` cursor.
   Future<void> broadcastLocalChanges() async {
     if (ref.read(activeWorkspaceProvider.notifier).isSwitching) return;
 
@@ -248,12 +273,28 @@ class LocalSyncNotifier extends Notifier<SyncConnectionState> {
       }
     }
 
+    final peerUuid = ref.read(localSyncSessionProvider).peerUuid;
+    if (peerUuid == null || peerUuid.isEmpty) {
+      AppLogger.w("LocalSyncService: Skipping broadcast; active session has no peerUuid.");
+      return;
+    }
+
     try {
       bool hasBroadcasted = false;
       for (final processor in _processors) {
-        final pendingItems = await processor.getPendingLocalChanges();
+        if (_inFlightEntities.contains(processor.entityName)) {
+          // Wait for the current chunk ACK before sending the next contiguous chunk.
+          _needsFollowupBroadcast = true;
+          continue;
+        }
 
-        if (pendingItems.isEmpty) continue;
+        final lastSentSeq = await processor.getPeerLastSentSeq(peerUuid);
+        final batch = await processor.getChangesAfterSeq(
+          lastSentSeq,
+          limit: AppConfig.syncBatchSize,
+        );
+
+        if (batch == null || batch.items.isEmpty) continue;
 
         if (!hasBroadcasted) {
           hasBroadcasted = true;
@@ -261,14 +302,27 @@ class LocalSyncNotifier extends Notifier<SyncConnectionState> {
           ref.read(localSyncSessionProvider.notifier).setSyncing(true);
         }
 
+        final batchId = _uuid.v4();
+        _inFlightBatches[batchId] = _InFlightBatch(
+          entityName: processor.entityName,
+          peerUuid: peerUuid,
+          batchMaxSeq: batch.batchMaxSeq,
+          hasMore: batch.hasMore,
+        );
+        _inFlightEntities.add(processor.entityName);
+
         final payload = jsonEncode({
           'type': processor.batchType,
-          'data': pendingItems,
+          'batchId': batchId,
+          'data': batch.items,
         });
 
         _activeChannel!.sink.add(payload);
         _lastActivityTime = DateTime.now();
-        AppLogger.d("LocalSyncService: Broadcasted batch of ${pendingItems.length} '${processor.entityName}' items over Wi-Fi.");
+        AppLogger.d(
+          "LocalSyncService: Sent batch $batchId of ${batch.items.length} '${processor.entityName}' items "
+          "(after seq $lastSentSeq -> ${batch.batchMaxSeq}, hasMore: ${batch.hasMore}).",
+        );
       }
     } catch (e, st) {
       AppLogger.e("LocalSyncService: Broadcast Failed", error: e, stack: st);
@@ -370,11 +424,17 @@ class LocalSyncNotifier extends Notifier<SyncConnectionState> {
           ref.read(localSyncSessionProvider.notifier).setSyncing(true);
 
           try {
+            final batchId = message['batchId'] as String?;
             final dataList = (message['data'] as List).cast<Map<String, dynamic>>();
-            final syncedUuids = await processor.processIncomingLocalBatch(dataList);
+            final result = await processor.processIncomingLocalBatch(dataList);
 
-            // Send acknowledgment back to peer
-            _sendAck(processor.ackType, syncedUuids.map((id) => {'uuid': id}).toList());
+            // Send acknowledgment back to peer with batchId and failure count
+            _sendAck(
+              processor.ackType,
+              result.syncedUuids.map((id) => {'uuid': id}).toList(),
+              batchId: batchId,
+              failedCount: result.failedCount,
+            );
           } finally {
             ref.read(isSyncingProvider.notifier).setSyncing(false);
             ref.read(localSyncSessionProvider.notifier).setSyncing(false);
@@ -383,9 +443,32 @@ class LocalSyncNotifier extends Notifier<SyncConnectionState> {
         }
 
         if (processor.ackType == type) {
-          final dataList = (message['data'] as List).cast<Map<String, dynamic>>();
-          final ackUuids = dataList.map((e) => e['uuid'] as String?).whereType<String>().toList();
-          await processor.markAsLocalSynced(ackUuids);
+          final batchId = message['batchId'] as String?;
+          final failedCount = message['failedCount'] as int? ?? 0;
+          final inFlight = batchId != null ? _inFlightBatches.remove(batchId) : null;
+
+          if (inFlight != null) {
+            _inFlightEntities.remove(inFlight.entityName);
+            final activePeerUuid = ref.read(localSyncSessionProvider).peerUuid;
+            if (failedCount == 0 && activePeerUuid == inFlight.peerUuid) {
+              await processor.advancePeerSeq(inFlight.peerUuid, inFlight.batchMaxSeq);
+              AppLogger.d(
+                "LocalSyncService: Advanced '${inFlight.entityName}' cursor for ${inFlight.peerUuid} to ${inFlight.batchMaxSeq}.",
+              );
+
+              final shouldContinue = inFlight.hasMore || _needsFollowupBroadcast;
+              _needsFollowupBroadcast = false;
+              if (shouldContinue) {
+                await broadcastLocalChanges();
+              }
+            } else if (failedCount > 0) {
+              AppLogger.w(
+                "LocalSyncService: Peer reported $failedCount failure(s) for batch $batchId; holding cursor before ${inFlight.batchMaxSeq}.",
+              );
+            }
+          } else {
+            AppLogger.w("LocalSyncService: Received ACK for unknown or stale batchId: $batchId");
+          }
           return;
         }
       }
@@ -409,11 +492,18 @@ class LocalSyncNotifier extends Notifier<SyncConnectionState> {
     }
   }
 
-  void _sendAck(String ackType, List<Map<String, dynamic>> items) {
+  void _sendAck(
+    String ackType,
+    List<Map<String, dynamic>> items, {
+    String? batchId,
+    int failedCount = 0,
+  }) {
     if (_activeChannel == null) return;
     try {
       final ackPayload = jsonEncode({
         'type': ackType,
+        'batchId': batchId,
+        'failedCount': failedCount,
         'data': items,
       });
       _activeChannel!.sink.add(ackPayload);

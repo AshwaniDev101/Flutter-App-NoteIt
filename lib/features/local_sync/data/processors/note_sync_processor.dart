@@ -21,12 +21,22 @@ class NoteSyncProcessor extends SyncEntityProcessor {
   String get ackType => 'ack_batch';
 
   @override
-  Future<List<Map<String, dynamic>>> getPendingLocalChanges({String? peerLastSyncedHlc}) async {
+  Future<int> getPeerLastSentSeq(String peerUuid) {
+    return ref.read(syncedDevicesDaoProvider).getLastSentNotesSeq(peerUuid);
+  }
+
+  @override
+  Future<SyncBatch?> getChangesAfterSeq(int lastSentSeq, {int limit = 200}) async {
     final notesDao = ref.read(notesDaoProvider);
-    final pendingNotes = (peerLastSyncedHlc != null && peerLastSyncedHlc.isNotEmpty)
-        ? await notesDao.getNotesModifiedSince(peerLastSyncedHlc)
-        : await notesDao.getPendingLocalNotes();
-    return pendingNotes.map((note) {
+    // Fetch limit + 1 so we know accurately whether another chunk remains.
+    final rows = await notesDao.getNotesAfterSeq(lastSentSeq, limit: limit + 1);
+    if (rows.isEmpty) return null;
+
+    final hasMore = rows.length > limit;
+    final chunk = hasMore ? rows.sublist(0, limit) : rows;
+    final batchMaxSeq = chunk.last.localSeq;
+
+    final items = chunk.map((note) {
       if (note.isHardDeleted) {
         return {
           'uuid': note.uuid,
@@ -38,55 +48,48 @@ class NoteSyncProcessor extends SyncEntityProcessor {
           'updatedAt': note.updatedAt.toIso8601String(),
         };
       }
-      return note.toJson();
+      return note.toSyncJson();
     }).toList();
+
+    return SyncBatch(
+      items: items,
+      batchMaxSeq: batchMaxSeq,
+      hasMore: hasMore,
+    );
   }
 
   @override
-  Future<List<String>> processIncomingLocalBatch(List<dynamic> incomingList) async {
+  Future<SyncAckResult> processIncomingLocalBatch(List<dynamic> incomingList) async {
     final notesDao = ref.read(notesDaoProvider);
-    final syncedDevicesDao = ref.read(syncedDevicesDaoProvider);
-
     final uuidsToAck = <String>[];
+    var failedCount = 0;
 
     for (final item in incomingList) {
-      if (item is! Map<String, dynamic>) continue;
+      if (item is! Map<String, dynamic>) {
+        failedCount++;
+        continue;
+      }
 
       try {
         final noteUuid = item['uuid'] as String?;
-        if (noteUuid == null) continue;
-
-        await notesDao.upsertNoteFromLocal(item);
-
-        final peerUuid = item['last_edited_by_device_id'] as String?;
-        final peerName = item['last_edited_by_device_name'] as String?;
-        final peerPlatform = item['last_edited_by_device_platform'] as String?;
-
-        if (peerUuid != null) {
-          await syncedDevicesDao.upsertDeviceAsClient(
-            uuid: peerUuid,
-            name: peerName ?? 'Unknown Device',
-            deviceType: peerPlatform ?? 'unknown',
-          );
+        if (noteUuid == null) {
+          failedCount++;
+          continue;
         }
 
+        await notesDao.upsertNoteFromLocal(item);
         uuidsToAck.add(noteUuid);
       } catch (e, st) {
+        failedCount++;
         AppLogger.e('NoteSyncProcessor: Failed to process incoming note', error: e, stack: st);
       }
     }
 
-    return uuidsToAck;
+    return SyncAckResult(syncedUuids: uuidsToAck, failedCount: failedCount);
   }
 
   @override
-  Future<void> markAsLocalSynced(List<String> uuids, {String? peerUuid, String? maxBatchHlc}) async {
-    final notesDao = ref.read(notesDaoProvider);
-    await notesDao.markAsLocalSynced(uuids);
-
-    if (peerUuid != null && maxBatchHlc != null && maxBatchHlc.isNotEmpty) {
-      final syncedDevicesDao = ref.read(syncedDevicesDaoProvider);
-      await syncedDevicesDao.updateLastSyncedHlc(peerUuid, maxBatchHlc);
-    }
+  Future<void> advancePeerSeq(String peerUuid, int ackedSeq) async {
+    await ref.read(syncedDevicesDaoProvider).advanceLastSentNotesSeq(peerUuid, ackedSeq);
   }
 }

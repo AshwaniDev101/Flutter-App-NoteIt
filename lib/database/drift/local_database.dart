@@ -7,9 +7,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
+import '../../core/util/hlc.dart';
 import '../../features/workspace/providers/active_workspace_provider.dart';
 import 'keybindings/keybindings_dao.dart';
 import 'keybindings/keybindings_table.dart';
+import 'sync_meta/sync_meta_table.dart';
 import 'synced_devices/synced_devices_dao.dart';
 import 'synced_devices/synced_devices_table.dart';
 import 'notes/notes_dao.dart';
@@ -59,7 +61,7 @@ Future<void> deleteDatabaseFiles() async {
 
 // 2. Add Folders and FoldersDao to the annotation
 @DriftDatabase(
-    tables: [Notes, Folders, SyncedDevices, AppKeybindings],
+    tables: [Notes, Folders, SyncedDevices, AppKeybindings, SyncMeta],
     daos: [NotesDao, FoldersDao, SyncedDevicesDao, KeybindingsDao]
 )
 class LocalDatabase extends _$LocalDatabase {
@@ -87,4 +89,64 @@ class LocalDatabase extends _$LocalDatabase {
 
   @override
   int get schemaVersion => 1;
+
+  // =========================================================================
+  // LOCAL SEQUENCE & SYNC META HELPERS
+  // =========================================================================
+
+  /// Atomically increments the monotonic counter for [metaKey] and returns the
+  /// newly allocated sequence number. Must be called inside the caller's
+  /// transaction so the sequence increment commits atomically with the row write.
+  Future<int> nextSeq(String metaKey) async {
+    final row = await (select(syncMeta)..where((t) => t.key.equals(metaKey))).getSingleOrNull();
+    final nextValue = (row?.intValue ?? 0) + 1;
+    await into(syncMeta).insertOnConflictUpdate(
+      SyncMetaCompanion(
+        key: Value(metaKey),
+        intValue: Value(nextValue),
+      ),
+    );
+    return nextValue;
+  }
+
+  /// Reads an integer cursor/counter value from [syncMeta] (defaults to 0).
+  Future<int> getSeq(String metaKey) async {
+    final row = await (select(syncMeta)..where((t) => t.key.equals(metaKey))).getSingleOrNull();
+    return row?.intValue ?? 0;
+  }
+
+  /// Writes an integer cursor/counter value to [syncMeta].
+  /// Only advances monotonically when [monotonic] is true (default).
+  Future<void> setSeq(String metaKey, int value, {bool monotonic = true}) async {
+    if (monotonic) {
+      final current = await getSeq(metaKey);
+      if (value <= current) return;
+    }
+    await into(syncMeta).insertOnConflictUpdate(
+      SyncMetaCompanion(
+        key: Value(metaKey),
+        intValue: Value(value),
+      ),
+    );
+  }
+
+  /// Reads the highest HLC string observed locally or remotely.
+  Future<String?> getMaxSeenHlc() async {
+    final row = await (select(syncMeta)..where((t) => t.key.equals(SyncMetaKeys.maxSeenHlc))).getSingleOrNull();
+    return row?.textValue;
+  }
+
+  /// Advances `max_seen_hlc` if [candidateHlc] is strictly newer than the stored value.
+  Future<void> observeHlc(String? candidateHlc) async {
+    if (candidateHlc == null || candidateHlc.isEmpty) return;
+    final current = await getMaxSeenHlc();
+    if (current == null || Hlc.compareStrings(candidateHlc, current) > 0) {
+      await into(syncMeta).insertOnConflictUpdate(
+        SyncMetaCompanion(
+          key: const Value(SyncMetaKeys.maxSeenHlc),
+          textValue: Value(candidateHlc),
+        ),
+      );
+    }
+  }
 }

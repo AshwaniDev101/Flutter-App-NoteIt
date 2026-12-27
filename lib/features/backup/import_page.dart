@@ -7,7 +7,6 @@ import 'package:file_picker/file_picker.dart';
 
 import '../../core/helpers/time_helper.dart';
 import '../../core/util/logger.dart';
-import '../../database/drift/folders/folders_dao.dart';
 import '../../shared/overlays/app_scaffold.dart';
 import '../../shared/overlays/snack_bar_manager.dart';
 import 'package:noteit/features/home/view/desktop/content_panel/core/navigator.dart';
@@ -31,37 +30,51 @@ class _ImportNotesPageState extends ConsumerState<ImportNotesPage> {
   String? _statusMessage;
   bool _isError = false;
 
+  String _resolveExtension(PlatformFile file) {
+    final ext = file.extension?.trim();
+    if (ext != null && ext.isNotEmpty) return ext;
+    final name = file.name;
+    final dotIndex = name.lastIndexOf('.');
+    if (dotIndex != -1 && dotIndex < name.length - 1) {
+      return name.substring(dotIndex + 1);
+    }
+    return '';
+  }
+
+  Future<Uint8List?> _readFileBytes(PlatformFile file) async {
+    try {
+      final bytes = await file.readAsBytes();
+      if (bytes.isNotEmpty) return bytes;
+    } catch (_) {}
+    if (file.path != null) {
+      return await File(file.path!).readAsBytes();
+    }
+    return null;
+  }
+
   Future<void> _pickFile() async {
     try {
       final PlatformFile? file = await FilePicker.pickFile(
         type: FileType.custom,
-        allowedExtensions: ['json', 'csv'],
+        allowedExtensions: ['json', 'csv', 'tsv'],
       );
 
       if (file != null) {
-        Uint8List? bytes;
-        try {
-          bytes = await file.readAsBytes();
-        } catch (_) {
-          if (file.path != null) {
-            bytes = await File(file.path!).readAsBytes();
-          }
-        }
-
+        final bytes = await _readFileBytes(file);
         BackupPreviewResult? preview;
-        int computedSize = bytes?.length ?? 0;
+        final computedSize = bytes?.length ?? 0;
 
         if (bytes != null && bytes.isNotEmpty) {
-          final contentStr = utf8.decode(bytes);
-          preview = BackupUtils.inspectBackupFile(contentStr, file.extension ?? '');
+          final contentStr = BackupUtils.stripBom(utf8.decode(bytes, allowMalformed: true));
+          preview = BackupUtils.inspectBackupFile(contentStr, _resolveExtension(file));
         }
 
         setState(() {
           _selectedFile = file;
           _fileSize = computedSize;
           _previewResult = preview;
-          _statusMessage = null;
-          _isError = false;
+          _statusMessage = preview?.parseError;
+          _isError = preview?.parseError != null;
         });
       }
     } catch (e) {
@@ -82,125 +95,39 @@ class _ImportNotesPageState extends ConsumerState<ImportNotesPage> {
     });
 
     try {
-      Uint8List bytes;
-      try {
-        bytes = await _selectedFile!.readAsBytes();
-      } catch (_) {
-        if (_selectedFile!.path != null) {
-          bytes = await File(_selectedFile!.path!).readAsBytes();
-        } else {
-          throw Exception("Unable to read backup file content.");
-        }
-      }
-
-      if (bytes.isEmpty) {
+      final bytes = await _readFileBytes(_selectedFile!);
+      if (bytes == null || bytes.isEmpty) {
         throw Exception("Failed to read file content or file is empty.");
       }
 
-      final fileString = utf8.decode(bytes);
+      final fileString = BackupUtils.stripBom(utf8.decode(bytes, allowMalformed: true));
+      final preview = BackupUtils.inspectBackupFile(fileString, _resolveExtension(_selectedFile!));
 
-      final foldersDao = ref.read(foldersDaoProvider);
-
-      List<Map<String, dynamic>> rawFolderMaps = [];
-      List<Map<String, dynamic>> rawNoteMaps = [];
-
-      final fileExt = _selectedFile!.extension?.toLowerCase();
-
-      if (fileExt == 'json') {
-        final decoded = jsonDecode(fileString);
-        if (decoded is Map<String, dynamic>) {
-          if (decoded['folders'] is List) {
-            rawFolderMaps = (decoded['folders'] as List)
-                .whereType<Map<String, dynamic>>()
-                .map((e) => Map<String, dynamic>.from(e))
-                .toList();
-          }
-          if (decoded['notes'] is List) {
-            rawNoteMaps = (decoded['notes'] as List)
-                .whereType<Map<String, dynamic>>()
-                .map((e) => Map<String, dynamic>.from(e))
-                .toList();
-          } else if (decoded['data'] is List) {
-            rawNoteMaps = (decoded['data'] as List)
-                .whereType<Map<String, dynamic>>()
-                .map((e) => Map<String, dynamic>.from(e))
-                .toList();
-          }
-        } else if (decoded is List) {
-          rawNoteMaps = decoded
-              .whereType<Map<String, dynamic>>()
-              .map((e) => Map<String, dynamic>.from(e))
-              .toList();
-        }
-      } else if (fileExt == 'csv') {
-        final csvMaps = BackupUtils.parseCsvToMaps(fileString);
-        if (csvMaps.isNotEmpty) {
-          final firstKeys = csvMaps.first.keys.toSet();
-          if (firstKeys.contains('name') && !firstKeys.contains('content') && !firstKeys.contains('title')) {
-            rawFolderMaps = csvMaps;
-          } else {
-            rawNoteMaps = csvMaps;
-          }
-        }
-      } else {
-        throw Exception("Unsupported file format. Please choose a .json or .csv file.");
+      if (preview.parseError != null &&
+          preview.rawNoteMaps.isEmpty &&
+          preview.rawFolderMaps.isEmpty) {
+        throw Exception(preview.parseError);
       }
 
-      if (rawNoteMaps.isEmpty && rawFolderMaps.isEmpty) {
+      if (preview.rawNoteMaps.isEmpty && preview.rawFolderMaps.isEmpty) {
         throw Exception("The selected file contains no notes or folders to restore.");
       }
 
-      // Handle folder references from CSV rows if folders array wasn't explicitly provided
-      if (rawFolderMaps.isEmpty && rawNoteMaps.isNotEmpty) {
-        final existingFolders = await foldersDao.getAllFolders();
-        final existingFolderUuids = existingFolders.map((f) => f.uuid).toSet();
-        final existingFolderNames = existingFolders.map((f) => f.name.toLowerCase()).toSet();
-
-        final Set<String> processedFolderKeys = {};
-
-        for (var noteMap in rawNoteMaps) {
-          final String? folderId = noteMap['folderId']?.toString();
-          final String? folderName = noteMap['folderName']?.toString();
-
-          if (folderId != null && folderId.isNotEmpty) {
-            if (!existingFolderUuids.contains(folderId) && !processedFolderKeys.contains(folderId)) {
-              processedFolderKeys.add(folderId);
-              rawFolderMaps.add({
-                'uuid': folderId,
-                'name': (folderName != null && folderName.isNotEmpty) ? folderName : 'Imported Folder',
-                'createdAt': noteMap['createdAt'],
-                'updatedAt': noteMap['updatedAt'],
-              });
-            }
-          } else if (folderName != null && folderName.isNotEmpty) {
-            final key = folderName.toLowerCase();
-            if (!existingFolderNames.contains(key) && !processedFolderKeys.contains(key)) {
-              processedFolderKeys.add(key);
-              final generatedUuid = 'folder-${DateTime.now().millisecondsSinceEpoch}-${key.hashCode}';
-              noteMap['folderId'] = generatedUuid;
-              rawFolderMaps.add({
-                'uuid': generatedUuid,
-                'name': folderName,
-                'createdAt': noteMap['createdAt'],
-                'updatedAt': noteMap['updatedAt'],
-              });
-            }
-          }
-        }
-      }
-
       setState(() {
-        _statusMessage = 'Restoring ${rawNoteMaps.length} notes and ${rawFolderMaps.length} folders...';
+        _previewResult = preview;
+        _statusMessage =
+            'Restoring ${preview.rawNoteMaps.length} notes and ${preview.rawFolderMaps.length} folders...';
       });
 
       final result = await ref.read(backupServiceProvider).executeImport(
-        rawFolderMaps: rawFolderMaps,
-        rawNoteMaps: rawNoteMaps,
-        useFreshTimestamp: _useFreshTimestamp,
-        importAsDuplicates: _importAsDuplicates,
-      );
+            rawFolderMaps: preview.rawFolderMaps,
+            rawNoteMaps: preview.rawNoteMaps,
+            useFreshTimestamp: _useFreshTimestamp,
+            importAsDuplicates: _importAsDuplicates,
+          );
 
-      final String successMsg = 'Successfully restored ${result.importedNotes} notes & ${result.importedFolders} folders!';
+      final String successMsg =
+          'Successfully restored ${result.importedNotes} notes & ${result.importedFolders} folders!';
 
       setState(() {
         _isImporting = false;
@@ -241,6 +168,10 @@ class _ImportNotesPageState extends ConsumerState<ImportNotesPage> {
 
   @override
   Widget build(BuildContext context) {
+    final displayFormat = _previewResult?.detectedFormat.isNotEmpty == true
+        ? _previewResult!.detectedFormat.toUpperCase()
+        : (_selectedFile != null ? _resolveExtension(_selectedFile!).toUpperCase() : '');
+
     return AppScaffold.rightPanel(
       option: RightPanelPageOptions.import,
       body: Center(
@@ -256,7 +187,7 @@ class _ImportNotesPageState extends ConsumerState<ImportNotesPage> {
               ),
               const SizedBox(height: 8),
               Text(
-                'Select a previously exported .json or .csv backup file to restore your notes and folders into the local database.',
+                'Select a .json, .csv, or .tsv file to import notes and folders. Even minimal files with just title and content are supported.',
                 style: Theme.of(context).textTheme.bodyMedium?.copyWith(
                       color: Theme.of(context).colorScheme.onSurfaceVariant,
                     ),
@@ -295,7 +226,7 @@ class _ImportNotesPageState extends ConsumerState<ImportNotesPage> {
                       if (_selectedFile != null) ...[
                         const SizedBox(height: 4),
                         Text(
-                          'Size: ${_formatFileSize(_fileSize)} • Format: ${_selectedFile!.extension?.toUpperCase()}',
+                          'Size: ${_formatFileSize(_fileSize)}${displayFormat.isNotEmpty ? ' • Format: $displayFormat' : ''}',
                           style: Theme.of(context).textTheme.bodySmall?.copyWith(
                                 color: Theme.of(context).colorScheme.onSurfaceVariant,
                               ),
@@ -320,11 +251,23 @@ class _ImportNotesPageState extends ConsumerState<ImportNotesPage> {
                   decoration: BoxDecoration(
                     color: Theme.of(context).colorScheme.surfaceContainerHigh,
                     borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
+                    border: Border.all(
+                      color: _previewResult!.parseError != null
+                          ? Theme.of(context).colorScheme.error
+                          : Theme.of(context).colorScheme.outlineVariant,
+                    ),
                   ),
                   child: Row(
                     children: [
-                      Icon(Icons.inventory_2_outlined, color: Theme.of(context).colorScheme.primary, size: 32),
+                      Icon(
+                        _previewResult!.parseError != null
+                            ? Icons.warning_amber_rounded
+                            : Icons.inventory_2_outlined,
+                        color: _previewResult!.parseError != null
+                            ? Theme.of(context).colorScheme.error
+                            : Theme.of(context).colorScheme.primary,
+                        size: 32,
+                      ),
                       const SizedBox(width: 16),
                       Expanded(
                         child: Column(
@@ -336,10 +279,13 @@ class _ImportNotesPageState extends ConsumerState<ImportNotesPage> {
                             ),
                             const SizedBox(height: 4),
                             Text(
-                              'Contains ${_previewResult!.notesCount} Notes & ${_previewResult!.foldersCount} Folders'
-                              '${_previewResult!.exportedAt != null ? ' • Exported ${_formatDate(_previewResult!.exportedAt!)}' : ''}',
+                              _previewResult!.parseError ??
+                                  'Contains ${_previewResult!.notesCount} Notes & ${_previewResult!.foldersCount} Folders'
+                                  '${_previewResult!.exportedAt != null ? ' • Exported ${_formatDate(_previewResult!.exportedAt!)}' : ''}',
                               style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                                    color: _previewResult!.parseError != null
+                                        ? Theme.of(context).colorScheme.error
+                                        : Theme.of(context).colorScheme.onSurfaceVariant,
                                   ),
                             ),
                           ],
@@ -371,7 +317,7 @@ class _ImportNotesPageState extends ConsumerState<ImportNotesPage> {
                       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                       title: const Text('Fresh timestamp', style: TextStyle(fontWeight: FontWeight.w600)),
                       subtitle: const Text(
-                        'Updates creation and modification dates to now, preserving relative creation order with 1 ms time difference between notes.',
+                        'Updates creation and modification dates to now, preserving relative creation order with 1 s spacing between items.',
                       ),
                       value: _useFreshTimestamp,
                       onChanged: _isImporting

@@ -30,8 +30,14 @@ class SyncedDevices extends Table {
   DateTimeColumn get firstPairedAt => dateTime().withDefault(currentDateAndTime)();
 
   // --- HLC SYNC CHECKPOINT ---
-  // Tracks the last acknowledged HLC timestamp successfully synced with this peer device
+  // Legacy HLC checkpoint retained for backwards compatibility during v2 migration.
   TextColumn get lastSyncedHlc => text().nullable()();
+
+  // --- LOCAL SEQUENCE SYNC CURSORS ---
+  // Independent monotonic sequence cursors (relative to THIS device's SyncMeta counters)
+  // tracking the highest localSeq acknowledged by this peer per entity table.
+  IntColumn get lastSentNotesSeq => integer().withDefault(const Constant(0))();
+  IntColumn get lastSentFoldersSeq => integer().withDefault(const Constant(0))();
 
   @override
   Set<Column> get primaryKey => {deviceUuid};

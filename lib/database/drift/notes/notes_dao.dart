@@ -11,6 +11,7 @@ import '../../../features/lock/crypto/reencryption_isolate.dart';
 import '../../shared_preference/shared_preference_manager.dart';
 import '../folders/folders_table.dart';
 import '../local_database.dart';
+import '../sync_meta/sync_meta_table.dart';
 import 'notes_table.dart';
 
 part 'notes_dao.g.dart';
@@ -27,18 +28,29 @@ class NoteWithFolder {
   NoteWithFolder({required this.note, this.folder});
 }
 
+extension NoteSyncJson on Note {
+  /// Wire-safe JSON representation with local-only sequence metadata stripped.
+  Map<String, dynamic> toSyncJson() => toJson()..remove('localSeq');
+}
+
 @DriftAccessor(tables: [Notes, Folders])
 class NotesDao extends DatabaseAccessor<LocalDatabase> with _$NotesDaoMixin {
   NotesDao(super.db);
 
-  String _generateHlc({int counter = 1, DateTime? lastKnownTime}) {
+  Future<String> _generateHlc({int counter = 1, DateTime? lastKnownTime}) async {
     final deviceId = SharedPreferenceManager.instance.hostUuid;
-    return Hlc.generate(
+    final lastObserved = await attachedDatabase.getMaxSeenHlc();
+    final nextHlc = Hlc.receive(
       deviceId: deviceId,
-      counter: counter,
-      lastKnownTime: lastKnownTime,
+      lastObservedHlc: lastObserved,
+      now: lastKnownTime,
+      minCounter: counter,
     );
+    await attachedDatabase.observeHlc(nextHlc);
+    return nextHlc;
   }
+
+  Future<int> _nextNoteSeq() => attachedDatabase.nextSeq(SyncMetaKeys.notesSeq);
 
   // =========================================================================
   // STANDARD LOCAL CRUD OPERATIONS
@@ -54,25 +66,30 @@ class NotesDao extends DatabaseAccessor<LocalDatabase> with _$NotesDaoMixin {
   }) async {
     final newUuid = const Uuid().v4();
     final now = DateTime.now().toUtc();
-    final initialHlc = _generateHlc(counter: 1, lastKnownTime: now);
 
-    await into(notes).insert(
-      NotesCompanion.insert(
-        uuid: Value(newUuid),
-        title: title,
-        content: content,
-        folderId: Value(folderId),
-        creationPlatform: Value(creationPlatform),
-        creationDevice: Value(creationDevice),
-        createdAt: Value(now),
-        updatedAt: Value(now),
-        updateCounter: const Value(1),
-        hlc: Value(initialHlc),
-        cloudSyncStatus: const Value(0),
-        localSyncStatus: const Value(0),
-        contentVersion: Value(contentVersion),
-      ),
-    );
+    await transaction(() async {
+      final initialHlc = await _generateHlc(counter: 1, lastKnownTime: now);
+      final seq = await _nextNoteSeq();
+
+      await into(notes).insert(
+        NotesCompanion.insert(
+          uuid: Value(newUuid),
+          title: title,
+          content: content,
+          folderId: Value(folderId),
+          creationPlatform: Value(creationPlatform),
+          creationDevice: Value(creationDevice),
+          createdAt: Value(now),
+          updatedAt: Value(now),
+          updateCounter: const Value(1),
+          hlc: Value(initialHlc),
+          cloudSyncStatus: const Value(0),
+          localSyncStatus: const Value(0),
+          contentVersion: Value(contentVersion),
+          localSeq: Value(seq),
+        ),
+      );
+    });
     AppLogger.d("NotesDao: Added new note '$title' (uuid: $newUuid)");
     return newUuid;
   }
@@ -88,7 +105,8 @@ class NotesDao extends DatabaseAccessor<LocalDatabase> with _$NotesDaoMixin {
       final existing = await (select(notes)..where((t) => t.uuid.equals(uuid))).getSingleOrNull();
       final newCounter = (existing?.updateCounter ?? 0) + 1;
       final now = DateTime.now().toUtc();
-      final newHlc = _generateHlc(counter: newCounter, lastKnownTime: now);
+      final newHlc = await _generateHlc(counter: newCounter, lastKnownTime: now);
+      final seq = await _nextNoteSeq();
 
       String finalContent = content;
       String? encryptedPayload;
@@ -122,6 +140,7 @@ class NotesDao extends DatabaseAccessor<LocalDatabase> with _$NotesDaoMixin {
               updateCounter: Variable(newCounter),
               hlc: Variable(newHlc),
               contentVersion: Variable(contentVersion),
+              localSeq: Variable(seq),
             ),
           ) >
           0;
@@ -244,7 +263,8 @@ class NotesDao extends DatabaseAccessor<LocalDatabase> with _$NotesDaoMixin {
 
       for (final note in targetNotes) {
         final newCounter = note.updateCounter + 1;
-        final newHlc = _generateHlc(counter: newCounter, lastKnownTime: now);
+        final newHlc = await _generateHlc(counter: newCounter, lastKnownTime: now);
+        final seq = await _nextNoteSeq();
 
         await (update(notes)..where((t) => t.uuid.equals(note.uuid))).write(
           NotesCompanion.custom(
@@ -255,6 +275,7 @@ class NotesDao extends DatabaseAccessor<LocalDatabase> with _$NotesDaoMixin {
             deletedPlatform: Variable(platform),
             updateCounter: Variable(newCounter),
             hlc: Variable(newHlc),
+            localSeq: Variable(seq),
           ),
         );
       }
@@ -268,7 +289,8 @@ class NotesDao extends DatabaseAccessor<LocalDatabase> with _$NotesDaoMixin {
       final existing = await (select(notes)..where((t) => t.uuid.equals(uuid))).getSingleOrNull();
       final newCounter = (existing?.updateCounter ?? 0) + 1;
       final now = DateTime.now().toUtc();
-      final newHlc = _generateHlc(counter: newCounter, lastKnownTime: now);
+      final newHlc = await _generateHlc(counter: newCounter, lastKnownTime: now);
+      final seq = await _nextNoteSeq();
 
       final success = await (update(notes)..where((t) => t.uuid.equals(uuid))).write(
         NotesCompanion.custom(
@@ -278,6 +300,7 @@ class NotesDao extends DatabaseAccessor<LocalDatabase> with _$NotesDaoMixin {
           updatedAt: Variable(now),
           updateCounter: Variable(newCounter),
           hlc: Variable(newHlc),
+          localSeq: Variable(seq),
         ),
       ) > 0;
       if (success) {
@@ -298,7 +321,8 @@ class NotesDao extends DatabaseAccessor<LocalDatabase> with _$NotesDaoMixin {
 
       final newCounter = existing.updateCounter + 1;
       final now = DateTime.now().toUtc();
-      final newHlc = _generateHlc(counter: newCounter, lastKnownTime: now);
+      final newHlc = await _generateHlc(counter: newCounter, lastKnownTime: now);
+      final seq = await _nextNoteSeq();
 
       String finalContent = existing.content;
       String? encryptedPayload = existing.encryptedPayload;
@@ -362,6 +386,7 @@ class NotesDao extends DatabaseAccessor<LocalDatabase> with _$NotesDaoMixin {
               updatedAt: Variable(now),
               updateCounter: Variable(newCounter),
               hlc: Variable(newHlc),
+              localSeq: Variable(seq),
             ),
           ) >
           0;
@@ -378,7 +403,8 @@ class NotesDao extends DatabaseAccessor<LocalDatabase> with _$NotesDaoMixin {
       final existing = await (select(notes)..where((t) => t.uuid.equals(uuid))).getSingleOrNull();
       final newCounter = (existing?.updateCounter ?? 0) + 1;
       final now = DateTime.now().toUtc();
-      final newHlc = _generateHlc(counter: newCounter, lastKnownTime: now);
+      final newHlc = await _generateHlc(counter: newCounter, lastKnownTime: now);
+      final seq = await _nextNoteSeq();
 
       return await (update(notes)..where((t) => t.uuid.equals(uuid))).write(
             NotesCompanion.custom(
@@ -390,6 +416,7 @@ class NotesDao extends DatabaseAccessor<LocalDatabase> with _$NotesDaoMixin {
               updatedAt: Variable(now),
               updateCounter: Variable(newCounter),
               hlc: Variable(newHlc),
+              localSeq: Variable(seq),
             ),
           ) >
           0;
@@ -423,7 +450,8 @@ class NotesDao extends DatabaseAccessor<LocalDatabase> with _$NotesDaoMixin {
 
       for (final note in lockedNotes) {
         final newCounter = note.updateCounter + 1;
-        final newHlc = _generateHlc(counter: newCounter, lastKnownTime: now);
+        final newHlc = await _generateHlc(counter: newCounter, lastKnownTime: now);
+        final seq = await _nextNoteSeq();
 
         String restoredContent = note.content;
         if (note.encryptedPayload != null && note.encryptionIv != null) {
@@ -459,6 +487,7 @@ class NotesDao extends DatabaseAccessor<LocalDatabase> with _$NotesDaoMixin {
             updatedAt: Variable(now),
             updateCounter: Variable(newCounter),
             hlc: Variable(newHlc),
+            localSeq: Variable(seq),
           ),
         );
         updatedCount += res;
@@ -508,7 +537,8 @@ class NotesDao extends DatabaseAccessor<LocalDatabase> with _$NotesDaoMixin {
         });
 
         final newCounter = existingNote.updateCounter + 1;
-        final newHlc = _generateHlc(counter: newCounter, lastKnownTime: now);
+        final newHlc = await _generateHlc(counter: newCounter, lastKnownTime: now);
+        final seq = await _nextNoteSeq();
 
         final res = await (update(notes)..where((t) => t.uuid.equals(result.uuid))).write(
           NotesCompanion.custom(
@@ -519,6 +549,7 @@ class NotesDao extends DatabaseAccessor<LocalDatabase> with _$NotesDaoMixin {
             updatedAt: Variable(now),
             updateCounter: Variable(newCounter),
             hlc: Variable(newHlc),
+            localSeq: Variable(seq),
           ),
         );
         if (res > 0) updatedCount++;
@@ -531,14 +562,23 @@ class NotesDao extends DatabaseAccessor<LocalDatabase> with _$NotesDaoMixin {
   // SYNC MANAGER HELPER METHODS
   // =========================================================================
 
-  /// CLOUD PUSH: Get local notes waiting for Firebase
+  /// CLOUD PUSH: Get local notes waiting for Firebase (legacy flag fallback)
   Future<List<Note>> getPendingCloudNotes() {
     return (select(notes)..where((t) => t.cloudSyncStatus.equals(0))).get();
   }
 
-  /// LOCAL PUSH: Get local notes waiting for Wi-Fi P2P
+  /// LOCAL PUSH: Get local notes waiting for Wi-Fi P2P (legacy flag fallback)
   Future<List<Note>> getPendingLocalNotes() {
     return (select(notes)..where((t) => t.localSyncStatus.equals(0))).get();
+  }
+
+  /// SEQUENCE DELTA SYNC: Get notes with `localSeq > lastSentSeq` ordered monotonically.
+  Future<List<Note>> getNotesAfterSeq(int lastSentSeq, {int limit = 200}) {
+    return (select(notes)
+          ..where((t) => t.localSeq.isBiggerThanValue(lastSentSeq))
+          ..orderBy([(t) => OrderingTerm.asc(t.localSeq)])
+          ..limit(limit))
+        .get();
   }
 
   /// HLC DELTA SYNC: Get all active or tombstoned notes modified since [lastSyncedHlc].
@@ -589,24 +629,62 @@ class NotesDao extends DatabaseAccessor<LocalDatabase> with _$NotesDaoMixin {
     final isHardDeleted = incomingData['isHardDeleted'] as bool? ?? false;
 
     if (isHardDeleted) {
-      final existingNote = await (select(notes)..where((t) => t.uuid.equals(incomingUuid))).getSingleOrNull();
-      if (existingNote != null) {
+      await transaction(() async {
+        final existingNote = await (select(notes)..where((t) => t.uuid.equals(incomingUuid))).getSingleOrNull();
         final incomingUpdateCounter = incomingData['updateCounter'] as int? ?? 1;
         final incomingUpdatedAt = _parseNetworkTimestamp(incomingData['updatedAt']) ?? DateTime.now().toUtc();
         final incomingHlc = incomingData['hlc'] as String?;
+        await attachedDatabase.observeHlc(incomingHlc);
 
-        if (_shouldOverwriteLocalNote(
-          incomingUpdateCounter: incomingUpdateCounter,
-          incomingUpdatedAt: incomingUpdatedAt,
-          incomingHlc: incomingHlc,
-          existingNote: existingNote,
-        )) {
-          await deleteNote(incomingUuid);
-          AppLogger.d("NotesDao: Hard-deleted local note $incomingUuid due to incoming $sourceLabel tombstone.");
+        if (existingNote != null) {
+          if (_shouldOverwriteLocalNote(
+            incomingUpdateCounter: incomingUpdateCounter,
+            incomingUpdatedAt: incomingUpdatedAt,
+            incomingHlc: incomingHlc,
+            existingNote: existingNote,
+          )) {
+            final seq = await _nextNoteSeq();
+            await (update(notes)..where((t) => t.uuid.equals(incomingUuid))).write(
+              NotesCompanion.custom(
+                title: const Variable(''),
+                content: const Variable(''),
+                encryptedPayload: const Variable(null),
+                encryptionIv: const Variable(null),
+                lockedAt: const Variable(null),
+                isHardDeleted: const Variable(true),
+                updatedAt: Variable(incomingUpdatedAt),
+                updateCounter: Variable(incomingUpdateCounter),
+                hlc: Variable(incomingHlc),
+                cloudSyncStatus: Variable(isCloud ? 1 : 0),
+                localSyncStatus: Variable(isCloud ? 0 : 1),
+                localSeq: Variable(seq),
+              ),
+            );
+            AppLogger.d("NotesDao: Persisted tombstone for note $incomingUuid from $sourceLabel (seq: $seq).");
+          } else {
+            AppLogger.d("NotesDao: Ignored incoming $sourceLabel tombstone for note $incomingUuid. Local edits are newer.");
+          }
         } else {
-          AppLogger.d("NotesDao: Ignored incoming $sourceLabel tombstone for note $incomingUuid. Local edits are newer.");
+          // Persist unseen tombstone so older offline peers cannot resurrect the note.
+          final seq = await _nextNoteSeq();
+          await into(notes).insert(
+            NotesCompanion.insert(
+              uuid: Value(incomingUuid),
+              title: '',
+              content: '',
+              isHardDeleted: const Value(true),
+              createdAt: Value(incomingUpdatedAt),
+              updatedAt: Value(incomingUpdatedAt),
+              updateCounter: Value(incomingUpdateCounter),
+              hlc: Value(incomingHlc),
+              cloudSyncStatus: Value(isCloud ? 1 : 0),
+              localSyncStatus: Value(isCloud ? 0 : 1),
+              localSeq: Value(seq),
+            ),
+          );
+          AppLogger.d("NotesDao: Stored new tombstone $incomingUuid from $sourceLabel (seq: $seq).");
         }
-      }
+      });
       return;
     }
 
@@ -706,49 +784,57 @@ class NotesDao extends DatabaseAccessor<LocalDatabase> with _$NotesDaoMixin {
     return false;
   }
 
-  /// Private helper to handle the actual write logic for upserts using HLC-First LWW evaluation
+  /// Private helper to handle the actual write logic for upserts using HLC-First LWW evaluation.
+  /// Assigns a new [localSeq] ONLY on insert or winning update so ignored/echoed payloads
+  /// do not bump cursors or cause ping-pong loops.
   Future<void> _executeUpsert(String uuid, Map<String, dynamic> incomingData, NotesCompanion companion) async {
-    final existingNote = await (select(notes)..where((t) => t.uuid.equals(uuid))).getSingleOrNull();
+    await transaction(() async {
+      await attachedDatabase.observeHlc(companion.hlc.value);
+      final existingNote = await (select(notes)..where((t) => t.uuid.equals(uuid))).getSingleOrNull();
 
-    if (existingNote != null) {
-      final incomingUpdateCounter = incomingData['updateCounter'] as int? ?? companion.updateCounter.value;
-      final incomingUpdatedAt = companion.updatedAt.value;
-      final incomingHlc = companion.hlc.value;
+      if (existingNote != null) {
+        final incomingUpdateCounter = incomingData['updateCounter'] as int? ?? companion.updateCounter.value;
+        final incomingUpdatedAt = companion.updatedAt.value;
+        final incomingHlc = companion.hlc.value;
 
-      if (_shouldOverwriteLocalNote(
-        incomingUpdateCounter: incomingUpdateCounter,
-        incomingUpdatedAt: incomingUpdatedAt,
-        incomingHlc: incomingHlc,
-        existingNote: existingNote,
-      )) {
-        await (update(notes)..where((t) => t.uuid.equals(uuid))).write(companion);
-        AppLogger.d("NotesDao: Overwrote local note $uuid with newer incoming network data.");
+        if (_shouldOverwriteLocalNote(
+          incomingUpdateCounter: incomingUpdateCounter,
+          incomingUpdatedAt: incomingUpdatedAt,
+          incomingHlc: incomingHlc,
+          existingNote: existingNote,
+        )) {
+          final seq = await _nextNoteSeq();
+          await (update(notes)..where((t) => t.uuid.equals(uuid))).write(
+            companion.copyWith(localSeq: Value(seq)),
+          );
+          AppLogger.d("NotesDao: Overwrote local note $uuid with newer incoming network data (seq: $seq).");
+        } else {
+          AppLogger.d("NotesDao: Ignored older/equal incoming data for note $uuid. Local is newer.");
+        }
       } else {
-        AppLogger.d("NotesDao: Ignored older/equal incoming data for note $uuid. Local is newer.");
+        final seq = await _nextNoteSeq();
+        await into(notes).insert(companion.copyWith(localSeq: Value(seq)));
+        AppLogger.d("NotesDao: Inserted new note $uuid ('${incomingData['title']}') from network (seq: $seq).");
       }
-    } else {
-      // Note doesn't exist locally, insert it.
-      await into(notes).insert(companion);
-      AppLogger.d("NotesDao: Inserted new note $uuid ('${incomingData['title']}') from network.");
-    }
+    });
   }
 
-  /// CONFIRM CLOUD: Mark notes as successfully pushed to Firebase
+  /// CONFIRM CLOUD: Mark notes as successfully pushed to Firebase.
+  /// Tombstones are intentionally retained and cleaned up by [pruneOldTombstones].
   Future<void> markAsCloudSynced(Iterable<String> uuids) async {
     if (uuids.isEmpty) return;
-    await transaction(() async {
-      await (update(notes)..where((t) => t.uuid.isIn(uuids))).write(const NotesCompanion(cloudSyncStatus: Value(1)));
-      await (delete(notes)..where((t) => t.uuid.isIn(uuids) & t.isHardDeleted.equals(true))).go();
-    });
+    await (update(notes)..where((t) => t.uuid.isIn(uuids))).write(
+      const NotesCompanion(cloudSyncStatus: Value(1)),
+    );
   }
 
-  /// CONFIRM LOCAL: Mark notes as successfully pushed over Wi-Fi
+  /// CONFIRM LOCAL: Mark notes as successfully pushed over Wi-Fi.
+  /// Tombstones are intentionally retained and cleaned up by [pruneOldTombstones].
   Future<void> markAsLocalSynced(Iterable<String> uuids) async {
     if (uuids.isEmpty) return;
-    await transaction(() async {
-      await (update(notes)..where((t) => t.uuid.isIn(uuids))).write(const NotesCompanion(localSyncStatus: Value(1)));
-      await (delete(notes)..where((t) => t.uuid.isIn(uuids) & t.isHardDeleted.equals(true))).go();
-    });
+    await (update(notes)..where((t) => t.uuid.isIn(uuids))).write(
+      const NotesCompanion(localSyncStatus: Value(1)),
+    );
   }
 
   /// MARKS NOTES AS HARD-DELETED TOMBSTONES FOR SYNC
@@ -760,23 +846,60 @@ class NotesDao extends DatabaseAccessor<LocalDatabase> with _$NotesDaoMixin {
 
       for (final note in targetNotes) {
         final newCounter = note.updateCounter + 1;
-        final newHlc = _generateHlc(counter: newCounter, lastKnownTime: now);
+        final newHlc = await _generateHlc(counter: newCounter, lastKnownTime: now);
+        final seq = await _nextNoteSeq();
 
         await (update(notes)..where((t) => t.uuid.equals(note.uuid))).write(
           NotesCompanion.custom(
+            title: const Variable(''),
             content: const Variable(''),
             encryptedPayload: const Variable(null),
             encryptionIv: const Variable(null),
+            lockedAt: const Variable(null),
             isHardDeleted: const Variable(true),
             cloudSyncStatus: const Variable(0),
             localSyncStatus: const Variable(0),
             updatedAt: Variable(now),
             updateCounter: Variable(newCounter),
             hlc: Variable(newHlc),
+            localSeq: Variable(seq),
           ),
         );
       }
       AppLogger.d("NotesDao: Marked ${targetNotes.length} notes as pending tombstones (uuids: $uuids)");
+    });
+  }
+
+  /// Garbage-collects tombstones that have either expired past [retention] OR
+  /// been safely delivered past [safetyBuffer] to Cloud and every active peer.
+  Future<int> pruneOldTombstones({
+    required Duration retention,
+    int? minActivePeerSeq,
+    int? cloudLastPushedSeq,
+    Duration safetyBuffer = const Duration(hours: 24),
+    DateTime? now,
+  }) async {
+    final currentTime = (now ?? DateTime.now()).toUtc();
+    final ttlCutoff = currentTime.subtract(retention);
+    final bufferCutoff = currentTime.subtract(safetyBuffer);
+
+    return await transaction(() async {
+      final tombstones = await (select(notes)..where((t) => t.isHardDeleted.equals(true))).get();
+      final toDelete = <String>[];
+
+      for (final t in tombstones) {
+        final isExpired = t.updatedAt.toUtc().isBefore(ttlCutoff);
+        final pastBuffer = t.updatedAt.toUtc().isBefore(bufferCutoff);
+        final peersCaughtUp = minActivePeerSeq == null || t.localSeq <= minActivePeerSeq;
+        final cloudCaughtUp = cloudLastPushedSeq == null || t.localSeq <= cloudLastPushedSeq;
+
+        if (isExpired || (pastBuffer && peersCaughtUp && cloudCaughtUp)) {
+          toDelete.add(t.uuid);
+        }
+      }
+
+      if (toDelete.isEmpty) return 0;
+      return await (delete(notes)..where((t) => t.uuid.isIn(toDelete))).go();
     });
   }
 
@@ -806,7 +929,8 @@ class NotesDao extends DatabaseAccessor<LocalDatabase> with _$NotesDaoMixin {
       final existing = await (select(notes)..where((t) => t.uuid.equals(uuid))).getSingleOrNull();
       final newCounter = (existing?.updateCounter ?? 0) + 1;
       final now = DateTime.now().toUtc();
-      final newHlc = _generateHlc(counter: newCounter, lastKnownTime: now);
+      final newHlc = await _generateHlc(counter: newCounter, lastKnownTime: now);
+      final seq = await _nextNoteSeq();
 
       final success = await (update(notes)..where((t) => t.uuid.equals(uuid))).write(
             NotesCompanion.custom(
@@ -816,6 +940,7 @@ class NotesDao extends DatabaseAccessor<LocalDatabase> with _$NotesDaoMixin {
               updatedAt: Variable(now),
               updateCounter: Variable(newCounter),
               hlc: Variable(newHlc),
+              localSeq: Variable(seq),
             ),
           ) > 0;
       if (success) {
@@ -837,8 +962,17 @@ class NotesDao extends DatabaseAccessor<LocalDatabase> with _$NotesDaoMixin {
   }
 
   Future<void> importNotes(List<Note> importedNotes) async {
-    await batch((batch) {
-      batch.insertAllOnConflictUpdate(notes, importedNotes);
+    if (importedNotes.isEmpty) return;
+    await transaction(() async {
+      final prepared = <Note>[];
+      for (final note in importedNotes) {
+        final seq = await _nextNoteSeq();
+        await attachedDatabase.observeHlc(note.hlc);
+        prepared.add(note.copyWith(localSeq: seq));
+      }
+      await batch((batch) {
+        batch.insertAllOnConflictUpdate(notes, prepared);
+      });
     });
   }
 
@@ -854,7 +988,8 @@ class NotesDao extends DatabaseAccessor<LocalDatabase> with _$NotesDaoMixin {
 
       for (final note in targetNotes) {
         final newCounter = note.updateCounter + 1;
-        final newHlc = _generateHlc(counter: newCounter, lastKnownTime: now);
+        final newHlc = await _generateHlc(counter: newCounter, lastKnownTime: now);
+        final seq = await _nextNoteSeq();
 
         await (update(notes)..where((t) => t.uuid.equals(note.uuid))).write(
           NotesCompanion.custom(
@@ -864,6 +999,7 @@ class NotesDao extends DatabaseAccessor<LocalDatabase> with _$NotesDaoMixin {
             updatedAt: Variable(now),
             updateCounter: Variable(newCounter),
             hlc: Variable(newHlc),
+            localSeq: Variable(seq),
           ),
         );
       }
@@ -879,7 +1015,8 @@ class NotesDao extends DatabaseAccessor<LocalDatabase> with _$NotesDaoMixin {
       for (final note in targetNotes) {
         final newPinnedState = note.pinnedAt == null ? now : null;
         final newCounter = note.updateCounter + 1;
-        final newHlc = _generateHlc(counter: newCounter, lastKnownTime: now);
+        final newHlc = await _generateHlc(counter: newCounter, lastKnownTime: now);
+        final seq = await _nextNoteSeq();
 
         await (update(notes)..where((t) => t.uuid.equals(note.uuid))).write(
           NotesCompanion.custom(
@@ -889,6 +1026,7 @@ class NotesDao extends DatabaseAccessor<LocalDatabase> with _$NotesDaoMixin {
             updatedAt: Variable(now),
             updateCounter: Variable(newCounter),
             hlc: Variable(newHlc),
+            localSeq: Variable(seq),
           ),
         );
       }
@@ -903,7 +1041,8 @@ class NotesDao extends DatabaseAccessor<LocalDatabase> with _$NotesDaoMixin {
 
       for (final note in targetNotes) {
         final newCounter = note.updateCounter + 1;
-        final newHlc = _generateHlc(counter: newCounter, lastKnownTime: now);
+        final newHlc = await _generateHlc(counter: newCounter, lastKnownTime: now);
+        final seq = await _nextNoteSeq();
 
         await (update(notes)..where((t) => t.uuid.equals(note.uuid))).write(
           NotesCompanion.custom(
@@ -913,6 +1052,7 @@ class NotesDao extends DatabaseAccessor<LocalDatabase> with _$NotesDaoMixin {
             updatedAt: Variable(now),
             updateCounter: Variable(newCounter),
             hlc: Variable(newHlc),
+            localSeq: Variable(seq),
           ),
         );
       }
@@ -927,7 +1067,8 @@ class NotesDao extends DatabaseAccessor<LocalDatabase> with _$NotesDaoMixin {
 
       for (final note in targetNotes) {
         final newCounter = note.updateCounter + 1;
-        final newHlc = _generateHlc(counter: newCounter, lastKnownTime: now);
+        final newHlc = await _generateHlc(counter: newCounter, lastKnownTime: now);
+        final seq = await _nextNoteSeq();
 
         await (update(notes)..where((t) => t.uuid.equals(note.uuid))).write(
           NotesCompanion.custom(
@@ -937,6 +1078,7 @@ class NotesDao extends DatabaseAccessor<LocalDatabase> with _$NotesDaoMixin {
             updatedAt: Variable(now),
             updateCounter: Variable(newCounter),
             hlc: Variable(newHlc),
+            localSeq: Variable(seq),
           ),
         );
       }
@@ -967,21 +1109,30 @@ class NotesDao extends DatabaseAccessor<LocalDatabase> with _$NotesDaoMixin {
 
   /// Inserts multiple notes at once (Used for duplication)
   Future<void> insertMultipleNotes(List<NotesCompanion> newNotes) async {
-    final preparedNotes = newNotes.map((companion) {
-      final now = companion.updatedAt.present ? companion.updatedAt.value : DateTime.now().toUtc();
-      final counter = companion.updateCounter.present ? companion.updateCounter.value : 1;
-      final hlcStr = companion.hlc.present && companion.hlc.value != null
-          ? companion.hlc.value!
-          : _generateHlc(counter: counter, lastKnownTime: now);
+    if (newNotes.isEmpty) return;
+    await transaction(() async {
+      final preparedNotes = <NotesCompanion>[];
+      for (final companion in newNotes) {
+        final now = companion.updatedAt.present ? companion.updatedAt.value : DateTime.now().toUtc();
+        final counter = companion.updateCounter.present ? companion.updateCounter.value : 1;
+        final hlcStr = companion.hlc.present && companion.hlc.value != null
+            ? companion.hlc.value!
+            : await _generateHlc(counter: counter, lastKnownTime: now);
+        await attachedDatabase.observeHlc(hlcStr);
+        final seq = await _nextNoteSeq();
 
-      return companion.copyWith(
-        updateCounter: Value(counter),
-        hlc: Value(hlcStr),
-      );
-    }).toList();
+        preparedNotes.add(
+          companion.copyWith(
+            updateCounter: Value(counter),
+            hlc: Value(hlcStr),
+            localSeq: Value(seq),
+          ),
+        );
+      }
 
-    await batch((batch) {
-      batch.insertAll(notes, preparedNotes);
+      await batch((batch) {
+        batch.insertAll(notes, preparedNotes);
+      });
     });
   }
 
@@ -993,7 +1144,8 @@ class NotesDao extends DatabaseAccessor<LocalDatabase> with _$NotesDaoMixin {
 
       for (final note in targetNotes) {
         final newCounter = note.updateCounter + 1;
-        final newHlc = _generateHlc(counter: newCounter, lastKnownTime: now);
+        final newHlc = await _generateHlc(counter: newCounter, lastKnownTime: now);
+        final seq = await _nextNoteSeq();
 
         await (update(notes)..where((t) => t.uuid.equals(note.uuid))).write(
           NotesCompanion.custom(
@@ -1003,6 +1155,7 @@ class NotesDao extends DatabaseAccessor<LocalDatabase> with _$NotesDaoMixin {
             updatedAt: Variable(now),
             updateCounter: Variable(newCounter),
             hlc: Variable(newHlc),
+            localSeq: Variable(seq),
           ),
         );
       }

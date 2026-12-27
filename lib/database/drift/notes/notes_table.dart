@@ -23,6 +23,7 @@ import 'package:uuid/uuid.dart';
 @TableIndex(name: 'idx_notes_active', columns: {#deletedAt, #archivedAt, #isHardDeleted})
 @TableIndex(name: 'idx_notes_folder', columns: {#folderId})
 @TableIndex(name: 'idx_notes_hlc', columns: {#hlc})
+@TableIndex(name: 'idx_notes_local_seq', columns: {#localSeq})
 class Notes extends Table {
   // PRIMARY KEY
   // completely offline on multiple devices without ID collisions when they finally sync.
@@ -111,6 +112,11 @@ class Notes extends Table {
 
   // TOMBSTONE STATUS FOR PERMANENT DELETION SYNC
   BoolColumn get isHardDeleted => boolean().withDefault(const Constant(false))();
+
+  // LOCAL-ONLY MONOTONIC SEQUENCE NUMBER (never transmitted over the wire).
+  // Incremented inside the same transaction on every local mutation and every
+  // winning incoming merge so per-peer cursors never miss late/clock-skewed rows.
+  IntColumn get localSeq => integer().withDefault(const Constant(0))();
 
   // METADATA (Debugging tools)
   // Helps track down sync bugs in edge cases (e.g., "Why did this note delete? Ah, Windows did it.")

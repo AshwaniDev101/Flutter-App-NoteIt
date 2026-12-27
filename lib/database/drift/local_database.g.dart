@@ -312,6 +312,18 @@ class $NotesTable extends Notes with TableInfo<$NotesTable, Note> {
     ),
     defaultValue: const Constant(false),
   );
+  static const VerificationMeta _localSeqMeta = const VerificationMeta(
+    'localSeq',
+  );
+  @override
+  late final GeneratedColumn<int> localSeq = GeneratedColumn<int>(
+    'local_seq',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
   static const VerificationMeta _creationPlatformMeta = const VerificationMeta(
     'creationPlatform',
   );
@@ -407,6 +419,7 @@ class $NotesTable extends Notes with TableInfo<$NotesTable, Note> {
     cloudSyncStatus,
     localSyncStatus,
     isHardDeleted,
+    localSeq,
     creationPlatform,
     creationDevice,
     lastEditedPlatform,
@@ -628,6 +641,12 @@ class $NotesTable extends Notes with TableInfo<$NotesTable, Note> {
         ),
       );
     }
+    if (data.containsKey('local_seq')) {
+      context.handle(
+        _localSeqMeta,
+        localSeq.isAcceptableOrUnknown(data['local_seq']!, _localSeqMeta),
+      );
+    }
     if (data.containsKey('creation_platform')) {
       context.handle(
         _creationPlatformMeta,
@@ -799,6 +818,10 @@ class $NotesTable extends Notes with TableInfo<$NotesTable, Note> {
         DriftSqlType.bool,
         data['${effectivePrefix}is_hard_deleted'],
       )!,
+      localSeq: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}local_seq'],
+      )!,
       creationPlatform: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}creation_platform'],
@@ -860,6 +883,7 @@ class Note extends DataClass implements Insertable<Note> {
   final int cloudSyncStatus;
   final int localSyncStatus;
   final bool isHardDeleted;
+  final int localSeq;
   final String? creationPlatform;
   final String? creationDevice;
   final String? lastEditedPlatform;
@@ -894,6 +918,7 @@ class Note extends DataClass implements Insertable<Note> {
     required this.cloudSyncStatus,
     required this.localSyncStatus,
     required this.isHardDeleted,
+    required this.localSeq,
     this.creationPlatform,
     this.creationDevice,
     this.lastEditedPlatform,
@@ -961,6 +986,7 @@ class Note extends DataClass implements Insertable<Note> {
     map['cloud_sync_status'] = Variable<int>(cloudSyncStatus);
     map['local_sync_status'] = Variable<int>(localSyncStatus);
     map['is_hard_deleted'] = Variable<bool>(isHardDeleted);
+    map['local_seq'] = Variable<int>(localSeq);
     if (!nullToAbsent || creationPlatform != null) {
       map['creation_platform'] = Variable<String>(creationPlatform);
     }
@@ -1037,6 +1063,7 @@ class Note extends DataClass implements Insertable<Note> {
       cloudSyncStatus: Value(cloudSyncStatus),
       localSyncStatus: Value(localSyncStatus),
       isHardDeleted: Value(isHardDeleted),
+      localSeq: Value(localSeq),
       creationPlatform: creationPlatform == null && nullToAbsent
           ? const Value.absent()
           : Value(creationPlatform),
@@ -1099,6 +1126,7 @@ class Note extends DataClass implements Insertable<Note> {
       cloudSyncStatus: serializer.fromJson<int>(json['cloudSyncStatus']),
       localSyncStatus: serializer.fromJson<int>(json['localSyncStatus']),
       isHardDeleted: serializer.fromJson<bool>(json['isHardDeleted']),
+      localSeq: serializer.fromJson<int>(json['localSeq']),
       creationPlatform: serializer.fromJson<String?>(json['creationPlatform']),
       creationDevice: serializer.fromJson<String?>(json['creationDevice']),
       lastEditedPlatform: serializer.fromJson<String?>(
@@ -1140,6 +1168,7 @@ class Note extends DataClass implements Insertable<Note> {
       'cloudSyncStatus': serializer.toJson<int>(cloudSyncStatus),
       'localSyncStatus': serializer.toJson<int>(localSyncStatus),
       'isHardDeleted': serializer.toJson<bool>(isHardDeleted),
+      'localSeq': serializer.toJson<int>(localSeq),
       'creationPlatform': serializer.toJson<String?>(creationPlatform),
       'creationDevice': serializer.toJson<String?>(creationDevice),
       'lastEditedPlatform': serializer.toJson<String?>(lastEditedPlatform),
@@ -1177,6 +1206,7 @@ class Note extends DataClass implements Insertable<Note> {
     int? cloudSyncStatus,
     int? localSyncStatus,
     bool? isHardDeleted,
+    int? localSeq,
     Value<String?> creationPlatform = const Value.absent(),
     Value<String?> creationDevice = const Value.absent(),
     Value<String?> lastEditedPlatform = const Value.absent(),
@@ -1221,6 +1251,7 @@ class Note extends DataClass implements Insertable<Note> {
     cloudSyncStatus: cloudSyncStatus ?? this.cloudSyncStatus,
     localSyncStatus: localSyncStatus ?? this.localSyncStatus,
     isHardDeleted: isHardDeleted ?? this.isHardDeleted,
+    localSeq: localSeq ?? this.localSeq,
     creationPlatform: creationPlatform.present
         ? creationPlatform.value
         : this.creationPlatform,
@@ -1297,6 +1328,7 @@ class Note extends DataClass implements Insertable<Note> {
       isHardDeleted: data.isHardDeleted.present
           ? data.isHardDeleted.value
           : this.isHardDeleted,
+      localSeq: data.localSeq.present ? data.localSeq.value : this.localSeq,
       creationPlatform: data.creationPlatform.present
           ? data.creationPlatform.value
           : this.creationPlatform,
@@ -1348,6 +1380,7 @@ class Note extends DataClass implements Insertable<Note> {
           ..write('cloudSyncStatus: $cloudSyncStatus, ')
           ..write('localSyncStatus: $localSyncStatus, ')
           ..write('isHardDeleted: $isHardDeleted, ')
+          ..write('localSeq: $localSeq, ')
           ..write('creationPlatform: $creationPlatform, ')
           ..write('creationDevice: $creationDevice, ')
           ..write('lastEditedPlatform: $lastEditedPlatform, ')
@@ -1387,6 +1420,7 @@ class Note extends DataClass implements Insertable<Note> {
     cloudSyncStatus,
     localSyncStatus,
     isHardDeleted,
+    localSeq,
     creationPlatform,
     creationDevice,
     lastEditedPlatform,
@@ -1425,6 +1459,7 @@ class Note extends DataClass implements Insertable<Note> {
           other.cloudSyncStatus == this.cloudSyncStatus &&
           other.localSyncStatus == this.localSyncStatus &&
           other.isHardDeleted == this.isHardDeleted &&
+          other.localSeq == this.localSeq &&
           other.creationPlatform == this.creationPlatform &&
           other.creationDevice == this.creationDevice &&
           other.lastEditedPlatform == this.lastEditedPlatform &&
@@ -1461,6 +1496,7 @@ class NotesCompanion extends UpdateCompanion<Note> {
   final Value<int> cloudSyncStatus;
   final Value<int> localSyncStatus;
   final Value<bool> isHardDeleted;
+  final Value<int> localSeq;
   final Value<String?> creationPlatform;
   final Value<String?> creationDevice;
   final Value<String?> lastEditedPlatform;
@@ -1496,6 +1532,7 @@ class NotesCompanion extends UpdateCompanion<Note> {
     this.cloudSyncStatus = const Value.absent(),
     this.localSyncStatus = const Value.absent(),
     this.isHardDeleted = const Value.absent(),
+    this.localSeq = const Value.absent(),
     this.creationPlatform = const Value.absent(),
     this.creationDevice = const Value.absent(),
     this.lastEditedPlatform = const Value.absent(),
@@ -1532,6 +1569,7 @@ class NotesCompanion extends UpdateCompanion<Note> {
     this.cloudSyncStatus = const Value.absent(),
     this.localSyncStatus = const Value.absent(),
     this.isHardDeleted = const Value.absent(),
+    this.localSeq = const Value.absent(),
     this.creationPlatform = const Value.absent(),
     this.creationDevice = const Value.absent(),
     this.lastEditedPlatform = const Value.absent(),
@@ -1569,6 +1607,7 @@ class NotesCompanion extends UpdateCompanion<Note> {
     Expression<int>? cloudSyncStatus,
     Expression<int>? localSyncStatus,
     Expression<bool>? isHardDeleted,
+    Expression<int>? localSeq,
     Expression<String>? creationPlatform,
     Expression<String>? creationDevice,
     Expression<String>? lastEditedPlatform,
@@ -1609,6 +1648,7 @@ class NotesCompanion extends UpdateCompanion<Note> {
       if (cloudSyncStatus != null) 'cloud_sync_status': cloudSyncStatus,
       if (localSyncStatus != null) 'local_sync_status': localSyncStatus,
       if (isHardDeleted != null) 'is_hard_deleted': isHardDeleted,
+      if (localSeq != null) 'local_seq': localSeq,
       if (creationPlatform != null) 'creation_platform': creationPlatform,
       if (creationDevice != null) 'creation_device': creationDevice,
       if (lastEditedPlatform != null)
@@ -1648,6 +1688,7 @@ class NotesCompanion extends UpdateCompanion<Note> {
     Value<int>? cloudSyncStatus,
     Value<int>? localSyncStatus,
     Value<bool>? isHardDeleted,
+    Value<int>? localSeq,
     Value<String?>? creationPlatform,
     Value<String?>? creationDevice,
     Value<String?>? lastEditedPlatform,
@@ -1684,6 +1725,7 @@ class NotesCompanion extends UpdateCompanion<Note> {
       cloudSyncStatus: cloudSyncStatus ?? this.cloudSyncStatus,
       localSyncStatus: localSyncStatus ?? this.localSyncStatus,
       isHardDeleted: isHardDeleted ?? this.isHardDeleted,
+      localSeq: localSeq ?? this.localSeq,
       creationPlatform: creationPlatform ?? this.creationPlatform,
       creationDevice: creationDevice ?? this.creationDevice,
       lastEditedPlatform: lastEditedPlatform ?? this.lastEditedPlatform,
@@ -1780,6 +1822,9 @@ class NotesCompanion extends UpdateCompanion<Note> {
     if (isHardDeleted.present) {
       map['is_hard_deleted'] = Variable<bool>(isHardDeleted.value);
     }
+    if (localSeq.present) {
+      map['local_seq'] = Variable<int>(localSeq.value);
+    }
     if (creationPlatform.present) {
       map['creation_platform'] = Variable<String>(creationPlatform.value);
     }
@@ -1834,6 +1879,7 @@ class NotesCompanion extends UpdateCompanion<Note> {
           ..write('cloudSyncStatus: $cloudSyncStatus, ')
           ..write('localSyncStatus: $localSyncStatus, ')
           ..write('isHardDeleted: $isHardDeleted, ')
+          ..write('localSeq: $localSeq, ')
           ..write('creationPlatform: $creationPlatform, ')
           ..write('creationDevice: $creationDevice, ')
           ..write('lastEditedPlatform: $lastEditedPlatform, ')
@@ -2003,6 +2049,18 @@ class $FoldersTable extends Folders with TableInfo<$FoldersTable, Folder> {
     ),
     defaultValue: const Constant(false),
   );
+  static const VerificationMeta _localSeqMeta = const VerificationMeta(
+    'localSeq',
+  );
+  @override
+  late final GeneratedColumn<int> localSeq = GeneratedColumn<int>(
+    'local_seq',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
   static const VerificationMeta _creationPlatformMeta = const VerificationMeta(
     'creationPlatform',
   );
@@ -2084,6 +2142,7 @@ class $FoldersTable extends Folders with TableInfo<$FoldersTable, Folder> {
     cloudSyncStatus,
     localSyncStatus,
     isHardDeleted,
+    localSeq,
     creationPlatform,
     creationDevice,
     lastEditedPlatform,
@@ -2193,6 +2252,12 @@ class $FoldersTable extends Folders with TableInfo<$FoldersTable, Folder> {
           data['is_hard_deleted']!,
           _isHardDeletedMeta,
         ),
+      );
+    }
+    if (data.containsKey('local_seq')) {
+      context.handle(
+        _localSeqMeta,
+        localSeq.isAcceptableOrUnknown(data['local_seq']!, _localSeqMeta),
       );
     }
     if (data.containsKey('creation_platform')) {
@@ -2310,6 +2375,10 @@ class $FoldersTable extends Folders with TableInfo<$FoldersTable, Folder> {
         DriftSqlType.bool,
         data['${effectivePrefix}is_hard_deleted'],
       )!,
+      localSeq: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}local_seq'],
+      )!,
       creationPlatform: attachedDatabase.typeMapping.read(
         DriftSqlType.string,
         data['${effectivePrefix}creation_platform'],
@@ -2357,6 +2426,7 @@ class Folder extends DataClass implements Insertable<Folder> {
   final int cloudSyncStatus;
   final int localSyncStatus;
   final bool isHardDeleted;
+  final int localSeq;
   final String? creationPlatform;
   final String? creationDevice;
   final String? lastEditedPlatform;
@@ -2377,6 +2447,7 @@ class Folder extends DataClass implements Insertable<Folder> {
     required this.cloudSyncStatus,
     required this.localSyncStatus,
     required this.isHardDeleted,
+    required this.localSeq,
     this.creationPlatform,
     this.creationDevice,
     this.lastEditedPlatform,
@@ -2408,6 +2479,7 @@ class Folder extends DataClass implements Insertable<Folder> {
     map['cloud_sync_status'] = Variable<int>(cloudSyncStatus);
     map['local_sync_status'] = Variable<int>(localSyncStatus);
     map['is_hard_deleted'] = Variable<bool>(isHardDeleted);
+    map['local_seq'] = Variable<int>(localSeq);
     if (!nullToAbsent || creationPlatform != null) {
       map['creation_platform'] = Variable<String>(creationPlatform);
     }
@@ -2450,6 +2522,7 @@ class Folder extends DataClass implements Insertable<Folder> {
       cloudSyncStatus: Value(cloudSyncStatus),
       localSyncStatus: Value(localSyncStatus),
       isHardDeleted: Value(isHardDeleted),
+      localSeq: Value(localSeq),
       creationPlatform: creationPlatform == null && nullToAbsent
           ? const Value.absent()
           : Value(creationPlatform),
@@ -2490,6 +2563,7 @@ class Folder extends DataClass implements Insertable<Folder> {
       cloudSyncStatus: serializer.fromJson<int>(json['cloudSyncStatus']),
       localSyncStatus: serializer.fromJson<int>(json['localSyncStatus']),
       isHardDeleted: serializer.fromJson<bool>(json['isHardDeleted']),
+      localSeq: serializer.fromJson<int>(json['localSeq']),
       creationPlatform: serializer.fromJson<String?>(json['creationPlatform']),
       creationDevice: serializer.fromJson<String?>(json['creationDevice']),
       lastEditedPlatform: serializer.fromJson<String?>(
@@ -2517,6 +2591,7 @@ class Folder extends DataClass implements Insertable<Folder> {
       'cloudSyncStatus': serializer.toJson<int>(cloudSyncStatus),
       'localSyncStatus': serializer.toJson<int>(localSyncStatus),
       'isHardDeleted': serializer.toJson<bool>(isHardDeleted),
+      'localSeq': serializer.toJson<int>(localSeq),
       'creationPlatform': serializer.toJson<String?>(creationPlatform),
       'creationDevice': serializer.toJson<String?>(creationDevice),
       'lastEditedPlatform': serializer.toJson<String?>(lastEditedPlatform),
@@ -2540,6 +2615,7 @@ class Folder extends DataClass implements Insertable<Folder> {
     int? cloudSyncStatus,
     int? localSyncStatus,
     bool? isHardDeleted,
+    int? localSeq,
     Value<String?> creationPlatform = const Value.absent(),
     Value<String?> creationDevice = const Value.absent(),
     Value<String?> lastEditedPlatform = const Value.absent(),
@@ -2560,6 +2636,7 @@ class Folder extends DataClass implements Insertable<Folder> {
     cloudSyncStatus: cloudSyncStatus ?? this.cloudSyncStatus,
     localSyncStatus: localSyncStatus ?? this.localSyncStatus,
     isHardDeleted: isHardDeleted ?? this.isHardDeleted,
+    localSeq: localSeq ?? this.localSeq,
     creationPlatform: creationPlatform.present
         ? creationPlatform.value
         : this.creationPlatform,
@@ -2604,6 +2681,7 @@ class Folder extends DataClass implements Insertable<Folder> {
       isHardDeleted: data.isHardDeleted.present
           ? data.isHardDeleted.value
           : this.isHardDeleted,
+      localSeq: data.localSeq.present ? data.localSeq.value : this.localSeq,
       creationPlatform: data.creationPlatform.present
           ? data.creationPlatform.value
           : this.creationPlatform,
@@ -2641,6 +2719,7 @@ class Folder extends DataClass implements Insertable<Folder> {
           ..write('cloudSyncStatus: $cloudSyncStatus, ')
           ..write('localSyncStatus: $localSyncStatus, ')
           ..write('isHardDeleted: $isHardDeleted, ')
+          ..write('localSeq: $localSeq, ')
           ..write('creationPlatform: $creationPlatform, ')
           ..write('creationDevice: $creationDevice, ')
           ..write('lastEditedPlatform: $lastEditedPlatform, ')
@@ -2666,6 +2745,7 @@ class Folder extends DataClass implements Insertable<Folder> {
     cloudSyncStatus,
     localSyncStatus,
     isHardDeleted,
+    localSeq,
     creationPlatform,
     creationDevice,
     lastEditedPlatform,
@@ -2690,6 +2770,7 @@ class Folder extends DataClass implements Insertable<Folder> {
           other.cloudSyncStatus == this.cloudSyncStatus &&
           other.localSyncStatus == this.localSyncStatus &&
           other.isHardDeleted == this.isHardDeleted &&
+          other.localSeq == this.localSeq &&
           other.creationPlatform == this.creationPlatform &&
           other.creationDevice == this.creationDevice &&
           other.lastEditedPlatform == this.lastEditedPlatform &&
@@ -2712,6 +2793,7 @@ class FoldersCompanion extends UpdateCompanion<Folder> {
   final Value<int> cloudSyncStatus;
   final Value<int> localSyncStatus;
   final Value<bool> isHardDeleted;
+  final Value<int> localSeq;
   final Value<String?> creationPlatform;
   final Value<String?> creationDevice;
   final Value<String?> lastEditedPlatform;
@@ -2733,6 +2815,7 @@ class FoldersCompanion extends UpdateCompanion<Folder> {
     this.cloudSyncStatus = const Value.absent(),
     this.localSyncStatus = const Value.absent(),
     this.isHardDeleted = const Value.absent(),
+    this.localSeq = const Value.absent(),
     this.creationPlatform = const Value.absent(),
     this.creationDevice = const Value.absent(),
     this.lastEditedPlatform = const Value.absent(),
@@ -2755,6 +2838,7 @@ class FoldersCompanion extends UpdateCompanion<Folder> {
     this.cloudSyncStatus = const Value.absent(),
     this.localSyncStatus = const Value.absent(),
     this.isHardDeleted = const Value.absent(),
+    this.localSeq = const Value.absent(),
     this.creationPlatform = const Value.absent(),
     this.creationDevice = const Value.absent(),
     this.lastEditedPlatform = const Value.absent(),
@@ -2777,6 +2861,7 @@ class FoldersCompanion extends UpdateCompanion<Folder> {
     Expression<int>? cloudSyncStatus,
     Expression<int>? localSyncStatus,
     Expression<bool>? isHardDeleted,
+    Expression<int>? localSeq,
     Expression<String>? creationPlatform,
     Expression<String>? creationDevice,
     Expression<String>? lastEditedPlatform,
@@ -2799,6 +2884,7 @@ class FoldersCompanion extends UpdateCompanion<Folder> {
       if (cloudSyncStatus != null) 'cloud_sync_status': cloudSyncStatus,
       if (localSyncStatus != null) 'local_sync_status': localSyncStatus,
       if (isHardDeleted != null) 'is_hard_deleted': isHardDeleted,
+      if (localSeq != null) 'local_seq': localSeq,
       if (creationPlatform != null) 'creation_platform': creationPlatform,
       if (creationDevice != null) 'creation_device': creationDevice,
       if (lastEditedPlatform != null)
@@ -2824,6 +2910,7 @@ class FoldersCompanion extends UpdateCompanion<Folder> {
     Value<int>? cloudSyncStatus,
     Value<int>? localSyncStatus,
     Value<bool>? isHardDeleted,
+    Value<int>? localSeq,
     Value<String?>? creationPlatform,
     Value<String?>? creationDevice,
     Value<String?>? lastEditedPlatform,
@@ -2846,6 +2933,7 @@ class FoldersCompanion extends UpdateCompanion<Folder> {
       cloudSyncStatus: cloudSyncStatus ?? this.cloudSyncStatus,
       localSyncStatus: localSyncStatus ?? this.localSyncStatus,
       isHardDeleted: isHardDeleted ?? this.isHardDeleted,
+      localSeq: localSeq ?? this.localSeq,
       creationPlatform: creationPlatform ?? this.creationPlatform,
       creationDevice: creationDevice ?? this.creationDevice,
       lastEditedPlatform: lastEditedPlatform ?? this.lastEditedPlatform,
@@ -2898,6 +2986,9 @@ class FoldersCompanion extends UpdateCompanion<Folder> {
     if (isHardDeleted.present) {
       map['is_hard_deleted'] = Variable<bool>(isHardDeleted.value);
     }
+    if (localSeq.present) {
+      map['local_seq'] = Variable<int>(localSeq.value);
+    }
     if (creationPlatform.present) {
       map['creation_platform'] = Variable<String>(creationPlatform.value);
     }
@@ -2938,6 +3029,7 @@ class FoldersCompanion extends UpdateCompanion<Folder> {
           ..write('cloudSyncStatus: $cloudSyncStatus, ')
           ..write('localSyncStatus: $localSyncStatus, ')
           ..write('isHardDeleted: $isHardDeleted, ')
+          ..write('localSeq: $localSeq, ')
           ..write('creationPlatform: $creationPlatform, ')
           ..write('creationDevice: $creationDevice, ')
           ..write('lastEditedPlatform: $lastEditedPlatform, ')
@@ -3091,6 +3183,29 @@ class $SyncedDevicesTable extends SyncedDevices
     type: DriftSqlType.string,
     requiredDuringInsert: false,
   );
+  static const VerificationMeta _lastSentNotesSeqMeta = const VerificationMeta(
+    'lastSentNotesSeq',
+  );
+  @override
+  late final GeneratedColumn<int> lastSentNotesSeq = GeneratedColumn<int>(
+    'last_sent_notes_seq',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _lastSentFoldersSeqMeta =
+      const VerificationMeta('lastSentFoldersSeq');
+  @override
+  late final GeneratedColumn<int> lastSentFoldersSeq = GeneratedColumn<int>(
+    'last_sent_folders_seq',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
   @override
   List<GeneratedColumn> get $columns => [
     deviceUuid,
@@ -3105,6 +3220,8 @@ class $SyncedDevicesTable extends SyncedDevices
     lastSeenAsClientAt,
     firstPairedAt,
     lastSyncedHlc,
+    lastSentNotesSeq,
+    lastSentFoldersSeq,
   ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -3218,6 +3335,24 @@ class $SyncedDevicesTable extends SyncedDevices
         ),
       );
     }
+    if (data.containsKey('last_sent_notes_seq')) {
+      context.handle(
+        _lastSentNotesSeqMeta,
+        lastSentNotesSeq.isAcceptableOrUnknown(
+          data['last_sent_notes_seq']!,
+          _lastSentNotesSeqMeta,
+        ),
+      );
+    }
+    if (data.containsKey('last_sent_folders_seq')) {
+      context.handle(
+        _lastSentFoldersSeqMeta,
+        lastSentFoldersSeq.isAcceptableOrUnknown(
+          data['last_sent_folders_seq']!,
+          _lastSentFoldersSeqMeta,
+        ),
+      );
+    }
     return context;
   }
 
@@ -3275,6 +3410,14 @@ class $SyncedDevicesTable extends SyncedDevices
         DriftSqlType.string,
         data['${effectivePrefix}last_synced_hlc'],
       ),
+      lastSentNotesSeq: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}last_sent_notes_seq'],
+      )!,
+      lastSentFoldersSeq: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}last_sent_folders_seq'],
+      )!,
     );
   }
 
@@ -3297,6 +3440,8 @@ class SyncedDevice extends DataClass implements Insertable<SyncedDevice> {
   final DateTime? lastSeenAsClientAt;
   final DateTime firstPairedAt;
   final String? lastSyncedHlc;
+  final int lastSentNotesSeq;
+  final int lastSentFoldersSeq;
   const SyncedDevice({
     required this.deviceUuid,
     required this.deviceName,
@@ -3310,6 +3455,8 @@ class SyncedDevice extends DataClass implements Insertable<SyncedDevice> {
     this.lastSeenAsClientAt,
     required this.firstPairedAt,
     this.lastSyncedHlc,
+    required this.lastSentNotesSeq,
+    required this.lastSentFoldersSeq,
   });
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
@@ -3344,6 +3491,8 @@ class SyncedDevice extends DataClass implements Insertable<SyncedDevice> {
     if (!nullToAbsent || lastSyncedHlc != null) {
       map['last_synced_hlc'] = Variable<String>(lastSyncedHlc);
     }
+    map['last_sent_notes_seq'] = Variable<int>(lastSentNotesSeq);
+    map['last_sent_folders_seq'] = Variable<int>(lastSentFoldersSeq);
     return map;
   }
 
@@ -3379,6 +3528,8 @@ class SyncedDevice extends DataClass implements Insertable<SyncedDevice> {
       lastSyncedHlc: lastSyncedHlc == null && nullToAbsent
           ? const Value.absent()
           : Value(lastSyncedHlc),
+      lastSentNotesSeq: Value(lastSentNotesSeq),
+      lastSentFoldersSeq: Value(lastSentFoldersSeq),
     );
   }
 
@@ -3404,6 +3555,8 @@ class SyncedDevice extends DataClass implements Insertable<SyncedDevice> {
       ),
       firstPairedAt: serializer.fromJson<DateTime>(json['firstPairedAt']),
       lastSyncedHlc: serializer.fromJson<String?>(json['lastSyncedHlc']),
+      lastSentNotesSeq: serializer.fromJson<int>(json['lastSentNotesSeq']),
+      lastSentFoldersSeq: serializer.fromJson<int>(json['lastSentFoldersSeq']),
     );
   }
   @override
@@ -3422,6 +3575,8 @@ class SyncedDevice extends DataClass implements Insertable<SyncedDevice> {
       'lastSeenAsClientAt': serializer.toJson<DateTime?>(lastSeenAsClientAt),
       'firstPairedAt': serializer.toJson<DateTime>(firstPairedAt),
       'lastSyncedHlc': serializer.toJson<String?>(lastSyncedHlc),
+      'lastSentNotesSeq': serializer.toJson<int>(lastSentNotesSeq),
+      'lastSentFoldersSeq': serializer.toJson<int>(lastSentFoldersSeq),
     };
   }
 
@@ -3438,6 +3593,8 @@ class SyncedDevice extends DataClass implements Insertable<SyncedDevice> {
     Value<DateTime?> lastSeenAsClientAt = const Value.absent(),
     DateTime? firstPairedAt,
     Value<String?> lastSyncedHlc = const Value.absent(),
+    int? lastSentNotesSeq,
+    int? lastSentFoldersSeq,
   }) => SyncedDevice(
     deviceUuid: deviceUuid ?? this.deviceUuid,
     deviceName: deviceName ?? this.deviceName,
@@ -3461,6 +3618,8 @@ class SyncedDevice extends DataClass implements Insertable<SyncedDevice> {
     lastSyncedHlc: lastSyncedHlc.present
         ? lastSyncedHlc.value
         : this.lastSyncedHlc,
+    lastSentNotesSeq: lastSentNotesSeq ?? this.lastSentNotesSeq,
+    lastSentFoldersSeq: lastSentFoldersSeq ?? this.lastSentFoldersSeq,
   );
   SyncedDevice copyWithCompanion(SyncedDevicesCompanion data) {
     return SyncedDevice(
@@ -3498,6 +3657,12 @@ class SyncedDevice extends DataClass implements Insertable<SyncedDevice> {
       lastSyncedHlc: data.lastSyncedHlc.present
           ? data.lastSyncedHlc.value
           : this.lastSyncedHlc,
+      lastSentNotesSeq: data.lastSentNotesSeq.present
+          ? data.lastSentNotesSeq.value
+          : this.lastSentNotesSeq,
+      lastSentFoldersSeq: data.lastSentFoldersSeq.present
+          ? data.lastSentFoldersSeq.value
+          : this.lastSentFoldersSeq,
     );
   }
 
@@ -3515,7 +3680,9 @@ class SyncedDevice extends DataClass implements Insertable<SyncedDevice> {
           ..write('lastSeenAsHostAt: $lastSeenAsHostAt, ')
           ..write('lastSeenAsClientAt: $lastSeenAsClientAt, ')
           ..write('firstPairedAt: $firstPairedAt, ')
-          ..write('lastSyncedHlc: $lastSyncedHlc')
+          ..write('lastSyncedHlc: $lastSyncedHlc, ')
+          ..write('lastSentNotesSeq: $lastSentNotesSeq, ')
+          ..write('lastSentFoldersSeq: $lastSentFoldersSeq')
           ..write(')'))
         .toString();
   }
@@ -3534,6 +3701,8 @@ class SyncedDevice extends DataClass implements Insertable<SyncedDevice> {
     lastSeenAsClientAt,
     firstPairedAt,
     lastSyncedHlc,
+    lastSentNotesSeq,
+    lastSentFoldersSeq,
   );
   @override
   bool operator ==(Object other) =>
@@ -3550,7 +3719,9 @@ class SyncedDevice extends DataClass implements Insertable<SyncedDevice> {
           other.lastSeenAsHostAt == this.lastSeenAsHostAt &&
           other.lastSeenAsClientAt == this.lastSeenAsClientAt &&
           other.firstPairedAt == this.firstPairedAt &&
-          other.lastSyncedHlc == this.lastSyncedHlc);
+          other.lastSyncedHlc == this.lastSyncedHlc &&
+          other.lastSentNotesSeq == this.lastSentNotesSeq &&
+          other.lastSentFoldersSeq == this.lastSentFoldersSeq);
 }
 
 class SyncedDevicesCompanion extends UpdateCompanion<SyncedDevice> {
@@ -3566,6 +3737,8 @@ class SyncedDevicesCompanion extends UpdateCompanion<SyncedDevice> {
   final Value<DateTime?> lastSeenAsClientAt;
   final Value<DateTime> firstPairedAt;
   final Value<String?> lastSyncedHlc;
+  final Value<int> lastSentNotesSeq;
+  final Value<int> lastSentFoldersSeq;
   final Value<int> rowid;
   const SyncedDevicesCompanion({
     this.deviceUuid = const Value.absent(),
@@ -3580,6 +3753,8 @@ class SyncedDevicesCompanion extends UpdateCompanion<SyncedDevice> {
     this.lastSeenAsClientAt = const Value.absent(),
     this.firstPairedAt = const Value.absent(),
     this.lastSyncedHlc = const Value.absent(),
+    this.lastSentNotesSeq = const Value.absent(),
+    this.lastSentFoldersSeq = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   SyncedDevicesCompanion.insert({
@@ -3595,6 +3770,8 @@ class SyncedDevicesCompanion extends UpdateCompanion<SyncedDevice> {
     this.lastSeenAsClientAt = const Value.absent(),
     this.firstPairedAt = const Value.absent(),
     this.lastSyncedHlc = const Value.absent(),
+    this.lastSentNotesSeq = const Value.absent(),
+    this.lastSentFoldersSeq = const Value.absent(),
     this.rowid = const Value.absent(),
   }) : deviceUuid = Value(deviceUuid),
        deviceName = Value(deviceName);
@@ -3611,6 +3788,8 @@ class SyncedDevicesCompanion extends UpdateCompanion<SyncedDevice> {
     Expression<DateTime>? lastSeenAsClientAt,
     Expression<DateTime>? firstPairedAt,
     Expression<String>? lastSyncedHlc,
+    Expression<int>? lastSentNotesSeq,
+    Expression<int>? lastSentFoldersSeq,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -3627,6 +3806,9 @@ class SyncedDevicesCompanion extends UpdateCompanion<SyncedDevice> {
         'last_seen_as_client_at': lastSeenAsClientAt,
       if (firstPairedAt != null) 'first_paired_at': firstPairedAt,
       if (lastSyncedHlc != null) 'last_synced_hlc': lastSyncedHlc,
+      if (lastSentNotesSeq != null) 'last_sent_notes_seq': lastSentNotesSeq,
+      if (lastSentFoldersSeq != null)
+        'last_sent_folders_seq': lastSentFoldersSeq,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -3644,6 +3826,8 @@ class SyncedDevicesCompanion extends UpdateCompanion<SyncedDevice> {
     Value<DateTime?>? lastSeenAsClientAt,
     Value<DateTime>? firstPairedAt,
     Value<String?>? lastSyncedHlc,
+    Value<int>? lastSentNotesSeq,
+    Value<int>? lastSentFoldersSeq,
     Value<int>? rowid,
   }) {
     return SyncedDevicesCompanion(
@@ -3659,6 +3843,8 @@ class SyncedDevicesCompanion extends UpdateCompanion<SyncedDevice> {
       lastSeenAsClientAt: lastSeenAsClientAt ?? this.lastSeenAsClientAt,
       firstPairedAt: firstPairedAt ?? this.firstPairedAt,
       lastSyncedHlc: lastSyncedHlc ?? this.lastSyncedHlc,
+      lastSentNotesSeq: lastSentNotesSeq ?? this.lastSentNotesSeq,
+      lastSentFoldersSeq: lastSentFoldersSeq ?? this.lastSentFoldersSeq,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -3704,6 +3890,12 @@ class SyncedDevicesCompanion extends UpdateCompanion<SyncedDevice> {
     if (lastSyncedHlc.present) {
       map['last_synced_hlc'] = Variable<String>(lastSyncedHlc.value);
     }
+    if (lastSentNotesSeq.present) {
+      map['last_sent_notes_seq'] = Variable<int>(lastSentNotesSeq.value);
+    }
+    if (lastSentFoldersSeq.present) {
+      map['last_sent_folders_seq'] = Variable<int>(lastSentFoldersSeq.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -3725,6 +3917,8 @@ class SyncedDevicesCompanion extends UpdateCompanion<SyncedDevice> {
           ..write('lastSeenAsClientAt: $lastSeenAsClientAt, ')
           ..write('firstPairedAt: $firstPairedAt, ')
           ..write('lastSyncedHlc: $lastSyncedHlc, ')
+          ..write('lastSentNotesSeq: $lastSentNotesSeq, ')
+          ..write('lastSentFoldersSeq: $lastSentFoldersSeq, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -4547,6 +4741,272 @@ class AppKeybindingsCompanion extends UpdateCompanion<AppKeybinding> {
   }
 }
 
+class $SyncMetaTable extends SyncMeta
+    with TableInfo<$SyncMetaTable, SyncMetaData> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $SyncMetaTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _keyMeta = const VerificationMeta('key');
+  @override
+  late final GeneratedColumn<String> key = GeneratedColumn<String>(
+    'key',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _intValueMeta = const VerificationMeta(
+    'intValue',
+  );
+  @override
+  late final GeneratedColumn<int> intValue = GeneratedColumn<int>(
+    'int_value',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+    defaultValue: const Constant(0),
+  );
+  static const VerificationMeta _textValueMeta = const VerificationMeta(
+    'textValue',
+  );
+  @override
+  late final GeneratedColumn<String> textValue = GeneratedColumn<String>(
+    'text_value',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [key, intValue, textValue];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'sync_meta';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<SyncMetaData> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('key')) {
+      context.handle(
+        _keyMeta,
+        key.isAcceptableOrUnknown(data['key']!, _keyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_keyMeta);
+    }
+    if (data.containsKey('int_value')) {
+      context.handle(
+        _intValueMeta,
+        intValue.isAcceptableOrUnknown(data['int_value']!, _intValueMeta),
+      );
+    }
+    if (data.containsKey('text_value')) {
+      context.handle(
+        _textValueMeta,
+        textValue.isAcceptableOrUnknown(data['text_value']!, _textValueMeta),
+      );
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {key};
+  @override
+  SyncMetaData map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return SyncMetaData(
+      key: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}key'],
+      )!,
+      intValue: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}int_value'],
+      )!,
+      textValue: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}text_value'],
+      ),
+    );
+  }
+
+  @override
+  $SyncMetaTable createAlias(String alias) {
+    return $SyncMetaTable(attachedDatabase, alias);
+  }
+}
+
+class SyncMetaData extends DataClass implements Insertable<SyncMetaData> {
+  final String key;
+  final int intValue;
+  final String? textValue;
+  const SyncMetaData({
+    required this.key,
+    required this.intValue,
+    this.textValue,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['key'] = Variable<String>(key);
+    map['int_value'] = Variable<int>(intValue);
+    if (!nullToAbsent || textValue != null) {
+      map['text_value'] = Variable<String>(textValue);
+    }
+    return map;
+  }
+
+  SyncMetaCompanion toCompanion(bool nullToAbsent) {
+    return SyncMetaCompanion(
+      key: Value(key),
+      intValue: Value(intValue),
+      textValue: textValue == null && nullToAbsent
+          ? const Value.absent()
+          : Value(textValue),
+    );
+  }
+
+  factory SyncMetaData.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return SyncMetaData(
+      key: serializer.fromJson<String>(json['key']),
+      intValue: serializer.fromJson<int>(json['intValue']),
+      textValue: serializer.fromJson<String?>(json['textValue']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'key': serializer.toJson<String>(key),
+      'intValue': serializer.toJson<int>(intValue),
+      'textValue': serializer.toJson<String?>(textValue),
+    };
+  }
+
+  SyncMetaData copyWith({
+    String? key,
+    int? intValue,
+    Value<String?> textValue = const Value.absent(),
+  }) => SyncMetaData(
+    key: key ?? this.key,
+    intValue: intValue ?? this.intValue,
+    textValue: textValue.present ? textValue.value : this.textValue,
+  );
+  SyncMetaData copyWithCompanion(SyncMetaCompanion data) {
+    return SyncMetaData(
+      key: data.key.present ? data.key.value : this.key,
+      intValue: data.intValue.present ? data.intValue.value : this.intValue,
+      textValue: data.textValue.present ? data.textValue.value : this.textValue,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SyncMetaData(')
+          ..write('key: $key, ')
+          ..write('intValue: $intValue, ')
+          ..write('textValue: $textValue')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(key, intValue, textValue);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is SyncMetaData &&
+          other.key == this.key &&
+          other.intValue == this.intValue &&
+          other.textValue == this.textValue);
+}
+
+class SyncMetaCompanion extends UpdateCompanion<SyncMetaData> {
+  final Value<String> key;
+  final Value<int> intValue;
+  final Value<String?> textValue;
+  final Value<int> rowid;
+  const SyncMetaCompanion({
+    this.key = const Value.absent(),
+    this.intValue = const Value.absent(),
+    this.textValue = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  SyncMetaCompanion.insert({
+    required String key,
+    this.intValue = const Value.absent(),
+    this.textValue = const Value.absent(),
+    this.rowid = const Value.absent(),
+  }) : key = Value(key);
+  static Insertable<SyncMetaData> custom({
+    Expression<String>? key,
+    Expression<int>? intValue,
+    Expression<String>? textValue,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (key != null) 'key': key,
+      if (intValue != null) 'int_value': intValue,
+      if (textValue != null) 'text_value': textValue,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  SyncMetaCompanion copyWith({
+    Value<String>? key,
+    Value<int>? intValue,
+    Value<String?>? textValue,
+    Value<int>? rowid,
+  }) {
+    return SyncMetaCompanion(
+      key: key ?? this.key,
+      intValue: intValue ?? this.intValue,
+      textValue: textValue ?? this.textValue,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (key.present) {
+      map['key'] = Variable<String>(key.value);
+    }
+    if (intValue.present) {
+      map['int_value'] = Variable<int>(intValue.value);
+    }
+    if (textValue.present) {
+      map['text_value'] = Variable<String>(textValue.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('SyncMetaCompanion(')
+          ..write('key: $key, ')
+          ..write('intValue: $intValue, ')
+          ..write('textValue: $textValue, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$LocalDatabase extends GeneratedDatabase {
   _$LocalDatabase(QueryExecutor e) : super(e);
   $LocalDatabaseManager get managers => $LocalDatabaseManager(this);
@@ -4554,6 +5014,7 @@ abstract class _$LocalDatabase extends GeneratedDatabase {
   late final $FoldersTable folders = $FoldersTable(this);
   late final $SyncedDevicesTable syncedDevices = $SyncedDevicesTable(this);
   late final $AppKeybindingsTable appKeybindings = $AppKeybindingsTable(this);
+  late final $SyncMetaTable syncMeta = $SyncMetaTable(this);
   late final Index idxNotesUpdatedAt = Index(
     'idx_notes_updated_at',
     'CREATE INDEX idx_notes_updated_at ON notes (updated_at)',
@@ -4570,6 +5031,10 @@ abstract class _$LocalDatabase extends GeneratedDatabase {
     'idx_notes_hlc',
     'CREATE INDEX idx_notes_hlc ON notes (hlc)',
   );
+  late final Index idxNotesLocalSeq = Index(
+    'idx_notes_local_seq',
+    'CREATE INDEX idx_notes_local_seq ON notes (local_seq)',
+  );
   late final Index idxFoldersUpdatedAt = Index(
     'idx_folders_updated_at',
     'CREATE INDEX idx_folders_updated_at ON folders (updated_at)',
@@ -4581,6 +5046,10 @@ abstract class _$LocalDatabase extends GeneratedDatabase {
   late final Index idxFoldersHlc = Index(
     'idx_folders_hlc',
     'CREATE INDEX idx_folders_hlc ON folders (hlc)',
+  );
+  late final Index idxFoldersLocalSeq = Index(
+    'idx_folders_local_seq',
+    'CREATE INDEX idx_folders_local_seq ON folders (local_seq)',
   );
   late final Index idxKeybindingsUpdatedAt = Index(
     'idx_keybindings_updated_at',
@@ -4607,13 +5076,16 @@ abstract class _$LocalDatabase extends GeneratedDatabase {
     folders,
     syncedDevices,
     appKeybindings,
+    syncMeta,
     idxNotesUpdatedAt,
     idxNotesActive,
     idxNotesFolder,
     idxNotesHlc,
+    idxNotesLocalSeq,
     idxFoldersUpdatedAt,
     idxFoldersActive,
     idxFoldersHlc,
+    idxFoldersLocalSeq,
     idxKeybindingsUpdatedAt,
     idxKeybindingsDeletedAt,
   ];
@@ -4648,6 +5120,7 @@ typedef $$NotesTableCreateCompanionBuilder =
       Value<int> cloudSyncStatus,
       Value<int> localSyncStatus,
       Value<bool> isHardDeleted,
+      Value<int> localSeq,
       Value<String?> creationPlatform,
       Value<String?> creationDevice,
       Value<String?> lastEditedPlatform,
@@ -4685,6 +5158,7 @@ typedef $$NotesTableUpdateCompanionBuilder =
       Value<int> cloudSyncStatus,
       Value<int> localSyncStatus,
       Value<bool> isHardDeleted,
+      Value<int> localSeq,
       Value<String?> creationPlatform,
       Value<String?> creationDevice,
       Value<String?> lastEditedPlatform,
@@ -4835,6 +5309,11 @@ class $$NotesTableFilterComposer
 
   ColumnFilters<bool> get isHardDeleted => $composableBuilder(
     column: $table.isHardDeleted,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get localSeq => $composableBuilder(
+    column: $table.localSeq,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -5013,6 +5492,11 @@ class $$NotesTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<int> get localSeq => $composableBuilder(
+    column: $table.localSeq,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get creationPlatform => $composableBuilder(
     column: $table.creationPlatform,
     builder: (column) => ColumnOrderings(column),
@@ -5162,6 +5646,9 @@ class $$NotesTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<int> get localSeq =>
+      $composableBuilder(column: $table.localSeq, builder: (column) => column);
+
   GeneratedColumn<String> get creationPlatform => $composableBuilder(
     column: $table.creationPlatform,
     builder: (column) => column,
@@ -5248,6 +5735,7 @@ class $$NotesTableTableManager
                 Value<int> cloudSyncStatus = const Value.absent(),
                 Value<int> localSyncStatus = const Value.absent(),
                 Value<bool> isHardDeleted = const Value.absent(),
+                Value<int> localSeq = const Value.absent(),
                 Value<String?> creationPlatform = const Value.absent(),
                 Value<String?> creationDevice = const Value.absent(),
                 Value<String?> lastEditedPlatform = const Value.absent(),
@@ -5283,6 +5771,7 @@ class $$NotesTableTableManager
                 cloudSyncStatus: cloudSyncStatus,
                 localSyncStatus: localSyncStatus,
                 isHardDeleted: isHardDeleted,
+                localSeq: localSeq,
                 creationPlatform: creationPlatform,
                 creationDevice: creationDevice,
                 lastEditedPlatform: lastEditedPlatform,
@@ -5320,6 +5809,7 @@ class $$NotesTableTableManager
                 Value<int> cloudSyncStatus = const Value.absent(),
                 Value<int> localSyncStatus = const Value.absent(),
                 Value<bool> isHardDeleted = const Value.absent(),
+                Value<int> localSeq = const Value.absent(),
                 Value<String?> creationPlatform = const Value.absent(),
                 Value<String?> creationDevice = const Value.absent(),
                 Value<String?> lastEditedPlatform = const Value.absent(),
@@ -5355,6 +5845,7 @@ class $$NotesTableTableManager
                 cloudSyncStatus: cloudSyncStatus,
                 localSyncStatus: localSyncStatus,
                 isHardDeleted: isHardDeleted,
+                localSeq: localSeq,
                 creationPlatform: creationPlatform,
                 creationDevice: creationDevice,
                 lastEditedPlatform: lastEditedPlatform,
@@ -5400,6 +5891,7 @@ typedef $$FoldersTableCreateCompanionBuilder =
       Value<int> cloudSyncStatus,
       Value<int> localSyncStatus,
       Value<bool> isHardDeleted,
+      Value<int> localSeq,
       Value<String?> creationPlatform,
       Value<String?> creationDevice,
       Value<String?> lastEditedPlatform,
@@ -5423,6 +5915,7 @@ typedef $$FoldersTableUpdateCompanionBuilder =
       Value<int> cloudSyncStatus,
       Value<int> localSyncStatus,
       Value<bool> isHardDeleted,
+      Value<int> localSeq,
       Value<String?> creationPlatform,
       Value<String?> creationDevice,
       Value<String?> lastEditedPlatform,
@@ -5503,6 +5996,11 @@ class $$FoldersTableFilterComposer
 
   ColumnFilters<bool> get isHardDeleted => $composableBuilder(
     column: $table.isHardDeleted,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get localSeq => $composableBuilder(
+    column: $table.localSeq,
     builder: (column) => ColumnFilters(column),
   );
 
@@ -5611,6 +6109,11 @@ class $$FoldersTableOrderingComposer
     builder: (column) => ColumnOrderings(column),
   );
 
+  ColumnOrderings<int> get localSeq => $composableBuilder(
+    column: $table.localSeq,
+    builder: (column) => ColumnOrderings(column),
+  );
+
   ColumnOrderings<String> get creationPlatform => $composableBuilder(
     column: $table.creationPlatform,
     builder: (column) => ColumnOrderings(column),
@@ -5700,6 +6203,9 @@ class $$FoldersTableAnnotationComposer
     builder: (column) => column,
   );
 
+  GeneratedColumn<int> get localSeq =>
+      $composableBuilder(column: $table.localSeq, builder: (column) => column);
+
   GeneratedColumn<String> get creationPlatform => $composableBuilder(
     column: $table.creationPlatform,
     builder: (column) => column,
@@ -5772,6 +6278,7 @@ class $$FoldersTableTableManager
                 Value<int> cloudSyncStatus = const Value.absent(),
                 Value<int> localSyncStatus = const Value.absent(),
                 Value<bool> isHardDeleted = const Value.absent(),
+                Value<int> localSeq = const Value.absent(),
                 Value<String?> creationPlatform = const Value.absent(),
                 Value<String?> creationDevice = const Value.absent(),
                 Value<String?> lastEditedPlatform = const Value.absent(),
@@ -5793,6 +6300,7 @@ class $$FoldersTableTableManager
                 cloudSyncStatus: cloudSyncStatus,
                 localSyncStatus: localSyncStatus,
                 isHardDeleted: isHardDeleted,
+                localSeq: localSeq,
                 creationPlatform: creationPlatform,
                 creationDevice: creationDevice,
                 lastEditedPlatform: lastEditedPlatform,
@@ -5816,6 +6324,7 @@ class $$FoldersTableTableManager
                 Value<int> cloudSyncStatus = const Value.absent(),
                 Value<int> localSyncStatus = const Value.absent(),
                 Value<bool> isHardDeleted = const Value.absent(),
+                Value<int> localSeq = const Value.absent(),
                 Value<String?> creationPlatform = const Value.absent(),
                 Value<String?> creationDevice = const Value.absent(),
                 Value<String?> lastEditedPlatform = const Value.absent(),
@@ -5837,6 +6346,7 @@ class $$FoldersTableTableManager
                 cloudSyncStatus: cloudSyncStatus,
                 localSyncStatus: localSyncStatus,
                 isHardDeleted: isHardDeleted,
+                localSeq: localSeq,
                 creationPlatform: creationPlatform,
                 creationDevice: creationDevice,
                 lastEditedPlatform: lastEditedPlatform,
@@ -5881,6 +6391,8 @@ typedef $$SyncedDevicesTableCreateCompanionBuilder =
       Value<DateTime?> lastSeenAsClientAt,
       Value<DateTime> firstPairedAt,
       Value<String?> lastSyncedHlc,
+      Value<int> lastSentNotesSeq,
+      Value<int> lastSentFoldersSeq,
       Value<int> rowid,
     });
 typedef $$SyncedDevicesTableUpdateCompanionBuilder =
@@ -5897,6 +6409,8 @@ typedef $$SyncedDevicesTableUpdateCompanionBuilder =
       Value<DateTime?> lastSeenAsClientAt,
       Value<DateTime> firstPairedAt,
       Value<String?> lastSyncedHlc,
+      Value<int> lastSentNotesSeq,
+      Value<int> lastSentFoldersSeq,
       Value<int> rowid,
     });
 
@@ -5966,6 +6480,16 @@ class $$SyncedDevicesTableFilterComposer
 
   ColumnFilters<String> get lastSyncedHlc => $composableBuilder(
     column: $table.lastSyncedHlc,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get lastSentNotesSeq => $composableBuilder(
+    column: $table.lastSentNotesSeq,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get lastSentFoldersSeq => $composableBuilder(
+    column: $table.lastSentFoldersSeq,
     builder: (column) => ColumnFilters(column),
   );
 }
@@ -6038,6 +6562,16 @@ class $$SyncedDevicesTableOrderingComposer
     column: $table.lastSyncedHlc,
     builder: (column) => ColumnOrderings(column),
   );
+
+  ColumnOrderings<int> get lastSentNotesSeq => $composableBuilder(
+    column: $table.lastSentNotesSeq,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get lastSentFoldersSeq => $composableBuilder(
+    column: $table.lastSentFoldersSeq,
+    builder: (column) => ColumnOrderings(column),
+  );
 }
 
 class $$SyncedDevicesTableAnnotationComposer
@@ -6106,6 +6640,16 @@ class $$SyncedDevicesTableAnnotationComposer
     column: $table.lastSyncedHlc,
     builder: (column) => column,
   );
+
+  GeneratedColumn<int> get lastSentNotesSeq => $composableBuilder(
+    column: $table.lastSentNotesSeq,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<int> get lastSentFoldersSeq => $composableBuilder(
+    column: $table.lastSentFoldersSeq,
+    builder: (column) => column,
+  );
 }
 
 class $$SyncedDevicesTableTableManager
@@ -6153,6 +6697,8 @@ class $$SyncedDevicesTableTableManager
                 Value<DateTime?> lastSeenAsClientAt = const Value.absent(),
                 Value<DateTime> firstPairedAt = const Value.absent(),
                 Value<String?> lastSyncedHlc = const Value.absent(),
+                Value<int> lastSentNotesSeq = const Value.absent(),
+                Value<int> lastSentFoldersSeq = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => SyncedDevicesCompanion(
                 deviceUuid: deviceUuid,
@@ -6167,6 +6713,8 @@ class $$SyncedDevicesTableTableManager
                 lastSeenAsClientAt: lastSeenAsClientAt,
                 firstPairedAt: firstPairedAt,
                 lastSyncedHlc: lastSyncedHlc,
+                lastSentNotesSeq: lastSentNotesSeq,
+                lastSentFoldersSeq: lastSentFoldersSeq,
                 rowid: rowid,
               ),
           createCompanionCallback:
@@ -6183,6 +6731,8 @@ class $$SyncedDevicesTableTableManager
                 Value<DateTime?> lastSeenAsClientAt = const Value.absent(),
                 Value<DateTime> firstPairedAt = const Value.absent(),
                 Value<String?> lastSyncedHlc = const Value.absent(),
+                Value<int> lastSentNotesSeq = const Value.absent(),
+                Value<int> lastSentFoldersSeq = const Value.absent(),
                 Value<int> rowid = const Value.absent(),
               }) => SyncedDevicesCompanion.insert(
                 deviceUuid: deviceUuid,
@@ -6197,6 +6747,8 @@ class $$SyncedDevicesTableTableManager
                 lastSeenAsClientAt: lastSeenAsClientAt,
                 firstPairedAt: firstPairedAt,
                 lastSyncedHlc: lastSyncedHlc,
+                lastSentNotesSeq: lastSentNotesSeq,
+                lastSentFoldersSeq: lastSentFoldersSeq,
                 rowid: rowid,
               ),
           withReferenceMapper: (p0) => p0
@@ -6611,6 +7163,168 @@ typedef $$AppKeybindingsTableProcessedTableManager =
       AppKeybinding,
       PrefetchHooks Function()
     >;
+typedef $$SyncMetaTableCreateCompanionBuilder =
+    SyncMetaCompanion Function({
+      required String key,
+      Value<int> intValue,
+      Value<String?> textValue,
+      Value<int> rowid,
+    });
+typedef $$SyncMetaTableUpdateCompanionBuilder =
+    SyncMetaCompanion Function({
+      Value<String> key,
+      Value<int> intValue,
+      Value<String?> textValue,
+      Value<int> rowid,
+    });
+
+class $$SyncMetaTableFilterComposer
+    extends Composer<_$LocalDatabase, $SyncMetaTable> {
+  $$SyncMetaTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get key => $composableBuilder(
+    column: $table.key,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get intValue => $composableBuilder(
+    column: $table.intValue,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get textValue => $composableBuilder(
+    column: $table.textValue,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$SyncMetaTableOrderingComposer
+    extends Composer<_$LocalDatabase, $SyncMetaTable> {
+  $$SyncMetaTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get key => $composableBuilder(
+    column: $table.key,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get intValue => $composableBuilder(
+    column: $table.intValue,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get textValue => $composableBuilder(
+    column: $table.textValue,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$SyncMetaTableAnnotationComposer
+    extends Composer<_$LocalDatabase, $SyncMetaTable> {
+  $$SyncMetaTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get key =>
+      $composableBuilder(column: $table.key, builder: (column) => column);
+
+  GeneratedColumn<int> get intValue =>
+      $composableBuilder(column: $table.intValue, builder: (column) => column);
+
+  GeneratedColumn<String> get textValue =>
+      $composableBuilder(column: $table.textValue, builder: (column) => column);
+}
+
+class $$SyncMetaTableTableManager
+    extends
+        RootTableManager<
+          _$LocalDatabase,
+          $SyncMetaTable,
+          SyncMetaData,
+          $$SyncMetaTableFilterComposer,
+          $$SyncMetaTableOrderingComposer,
+          $$SyncMetaTableAnnotationComposer,
+          $$SyncMetaTableCreateCompanionBuilder,
+          $$SyncMetaTableUpdateCompanionBuilder,
+          (
+            SyncMetaData,
+            BaseReferences<_$LocalDatabase, $SyncMetaTable, SyncMetaData>,
+          ),
+          SyncMetaData,
+          PrefetchHooks Function()
+        > {
+  $$SyncMetaTableTableManager(_$LocalDatabase db, $SyncMetaTable table)
+    : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$SyncMetaTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$SyncMetaTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$SyncMetaTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> key = const Value.absent(),
+                Value<int> intValue = const Value.absent(),
+                Value<String?> textValue = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => SyncMetaCompanion(
+                key: key,
+                intValue: intValue,
+                textValue: textValue,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String key,
+                Value<int> intValue = const Value.absent(),
+                Value<String?> textValue = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => SyncMetaCompanion.insert(
+                key: key,
+                intValue: intValue,
+                textValue: textValue,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$SyncMetaTableProcessedTableManager =
+    ProcessedTableManager<
+      _$LocalDatabase,
+      $SyncMetaTable,
+      SyncMetaData,
+      $$SyncMetaTableFilterComposer,
+      $$SyncMetaTableOrderingComposer,
+      $$SyncMetaTableAnnotationComposer,
+      $$SyncMetaTableCreateCompanionBuilder,
+      $$SyncMetaTableUpdateCompanionBuilder,
+      (
+        SyncMetaData,
+        BaseReferences<_$LocalDatabase, $SyncMetaTable, SyncMetaData>,
+      ),
+      SyncMetaData,
+      PrefetchHooks Function()
+    >;
 
 class $LocalDatabaseManager {
   final _$LocalDatabase _db;
@@ -6623,4 +7337,6 @@ class $LocalDatabaseManager {
       $$SyncedDevicesTableTableManager(_db, _db.syncedDevices);
   $$AppKeybindingsTableTableManager get appKeybindings =>
       $$AppKeybindingsTableTableManager(_db, _db.appKeybindings);
+  $$SyncMetaTableTableManager get syncMeta =>
+      $$SyncMetaTableTableManager(_db, _db.syncMeta);
 }

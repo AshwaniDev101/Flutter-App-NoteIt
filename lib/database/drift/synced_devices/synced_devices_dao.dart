@@ -157,7 +157,7 @@ class SyncedDevicesDao extends DatabaseAccessor<LocalDatabase>
   }
 
   // =========================================================================
-  // HLC CHECKPOINT MANAGEMENT
+  // HLC CHECKPOINT & LOCAL SEQUENCE CURSOR MANAGEMENT
   // =========================================================================
 
   /// Updates the last acknowledged HLC checkpoint timestamp for a paired device.
@@ -173,5 +173,53 @@ class SyncedDevicesDao extends DatabaseAccessor<LocalDatabase>
   Future<String?> getLastSyncedHlc(String deviceUuid) async {
     final device = await (select(syncedDevices)..where((t) => t.deviceUuid.equals(deviceUuid))).getSingleOrNull();
     return device?.lastSyncedHlc;
+  }
+
+  /// Retrieves the last acknowledged `notes.localSeq` cursor for [deviceUuid].
+  Future<int> getLastSentNotesSeq(String deviceUuid) async {
+    final device = await (select(syncedDevices)..where((t) => t.deviceUuid.equals(deviceUuid))).getSingleOrNull();
+    return device?.lastSentNotesSeq ?? 0;
+  }
+
+  /// Monotonically advances `lastSentNotesSeq` for [deviceUuid].
+  Future<void> advanceLastSentNotesSeq(String deviceUuid, int ackedSeq) async {
+    await transaction(() async {
+      final device = await (select(syncedDevices)..where((t) => t.deviceUuid.equals(deviceUuid))).getSingleOrNull();
+      if (device == null || ackedSeq <= device.lastSentNotesSeq) return;
+      await (update(syncedDevices)..where((t) => t.deviceUuid.equals(deviceUuid))).write(
+        SyncedDevicesCompanion(lastSentNotesSeq: Value(ackedSeq)),
+      );
+    });
+  }
+
+  /// Retrieves the last acknowledged `folders.localSeq` cursor for [deviceUuid].
+  Future<int> getLastSentFoldersSeq(String deviceUuid) async {
+    final device = await (select(syncedDevices)..where((t) => t.deviceUuid.equals(deviceUuid))).getSingleOrNull();
+    return device?.lastSentFoldersSeq ?? 0;
+  }
+
+  /// Monotonically advances `lastSentFoldersSeq` for [deviceUuid].
+  Future<void> advanceLastSentFoldersSeq(String deviceUuid, int ackedSeq) async {
+    await transaction(() async {
+      final device = await (select(syncedDevices)..where((t) => t.deviceUuid.equals(deviceUuid))).getSingleOrNull();
+      if (device == null || ackedSeq <= device.lastSentFoldersSeq) return;
+      await (update(syncedDevices)..where((t) => t.deviceUuid.equals(deviceUuid))).write(
+        SyncedDevicesCompanion(lastSentFoldersSeq: Value(ackedSeq)),
+      );
+    });
+  }
+
+  /// Returns all paired devices seen as host or client at or after [cutoff].
+  Future<List<SyncedDevice>> getActiveDevicesSince(DateTime cutoff) async {
+    final all = await select(syncedDevices).get();
+    return all.where((d) {
+      final lastHost = d.lastSeenAsHostAt;
+      final lastClient = d.lastSeenAsClientAt;
+      final lastSeen = [lastHost, lastClient].whereType<DateTime>().fold<DateTime>(
+            d.firstPairedAt,
+            (latest, dt) => dt.isAfter(latest) ? dt : latest,
+          );
+      return !lastSeen.isBefore(cutoff);
+    }).toList();
   }
 }
