@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:noteit/database/firebase/auth/firebase_provider.dart';
@@ -236,12 +237,13 @@ class _SharedDrawerContentState extends ConsumerState<SharedDrawerContent> {
                       isSelected: widget.selectedOption == RightPanelPageOptions.settings,
                       onTap: () => widget.onOptionSelected(RightPanelPageOptions.settings),
                     ),
-                    _DrawerTile(
-                      label: RightPanelPageOptions.devTools.label,
-                      icon: Icon(RightPanelPageOptions.devTools.icon),
-                      isSelected: widget.selectedOption == RightPanelPageOptions.devTools,
-                      onTap: () => widget.onOptionSelected(RightPanelPageOptions.devTools),
-                    ),
+                    if (kDebugMode)
+                      _DrawerTile(
+                        label: RightPanelPageOptions.devTools.label,
+                        icon: Icon(RightPanelPageOptions.devTools.icon),
+                        isSelected: widget.selectedOption == RightPanelPageOptions.devTools,
+                        onTap: () => widget.onOptionSelected(RightPanelPageOptions.devTools),
+                      ),
                     _DrawerTile(
                       label: RightPanelPageOptions.archivePage.label,
                       icon: Icon(RightPanelPageOptions.archivePage.icon),

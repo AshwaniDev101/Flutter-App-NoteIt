@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -22,6 +23,10 @@ class DrawerNavigationController {
   DrawerNavigationController(this.ref);
 
   void navigate(BuildContext context, RightPanelPageOptions option) {
+    if (option == RightPanelPageOptions.devTools && !kDebugMode) {
+      return;
+    }
+
     if (Navigator.of(context).canPop()) {
       Navigator.of(context).pop(); // Close the drawer
     }

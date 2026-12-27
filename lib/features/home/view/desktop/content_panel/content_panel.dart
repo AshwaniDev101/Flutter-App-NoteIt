@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -113,7 +114,9 @@ class DesktopContentPanel extends ConsumerWidget {
       case RightPanelPageOptions.themes:
         return const _PaddingWrapper(key: ValueKey('theme_view'), child: ThemesPage());
       case RightPanelPageOptions.devTools:
-        return const _PaddingWrapper(key: ValueKey('dev_view'), child: DevPage());
+        return kDebugMode
+            ? const _PaddingWrapper(key: ValueKey('dev_view'), child: DevPage())
+            : const SizedBox.shrink();
       case RightPanelPageOptions.clientMode:
         return const _PaddingWrapper(key: ValueKey('search_view'), child: HostSearcher());
       case RightPanelPageOptions.hostMode:

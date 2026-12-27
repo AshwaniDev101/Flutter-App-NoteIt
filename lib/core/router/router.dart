@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -107,12 +108,13 @@ final routerProvider = Provider((ref) {
         },
       ),
 
-      GoRoute(
-        path: AppRoutes.dev,
-        builder: (context, state) {
-          return const DevPage();
-        },
-      ),
+      if (kDebugMode)
+        GoRoute(
+          path: AppRoutes.dev,
+          builder: (context, state) {
+            return const DevPage();
+          },
+        ),
 
       GoRoute(
         path: AppRoutes.roleSelector,
