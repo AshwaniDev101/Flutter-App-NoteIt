@@ -21,12 +21,21 @@ class FolderSyncProcessor extends SyncEntityProcessor {
   String get ackType => 'folder_ack_batch';
 
   @override
-  Future<List<Map<String, dynamic>>> getPendingLocalChanges({String? peerLastSyncedHlc}) async {
+  Future<int> getPeerLastSentSeq(String peerUuid) {
+    return ref.read(syncedDevicesDaoProvider).getLastSentFoldersSeq(peerUuid);
+  }
+
+  @override
+  Future<SyncBatch?> getChangesAfterSeq(int lastSentSeq, {int limit = 200}) async {
     final foldersDao = ref.read(foldersDaoProvider);
-    final pendingFolders = (peerLastSyncedHlc != null && peerLastSyncedHlc.isNotEmpty)
-        ? await foldersDao.getFoldersModifiedSince(peerLastSyncedHlc)
-        : await foldersDao.getPendingLocalFolders();
-    return pendingFolders.map((folder) {
+    final rows = await foldersDao.getFoldersAfterSeq(lastSentSeq, limit: limit + 1);
+    if (rows.isEmpty) return null;
+
+    final hasMore = rows.length > limit;
+    final chunk = hasMore ? rows.sublist(0, limit) : rows;
+    final batchMaxSeq = chunk.last.localSeq;
+
+    final items = chunk.map((folder) {
       if (folder.isHardDeleted) {
         return {
           'uuid': folder.uuid,
@@ -37,40 +46,48 @@ class FolderSyncProcessor extends SyncEntityProcessor {
           'updatedAt': folder.updatedAt.toIso8601String(),
         };
       }
-      return folder.toJson();
+      return folder.toSyncJson();
     }).toList();
+
+    return SyncBatch(
+      items: items,
+      batchMaxSeq: batchMaxSeq,
+      hasMore: hasMore,
+    );
   }
 
   @override
-  Future<List<String>> processIncomingLocalBatch(List<dynamic> incomingList) async {
+  Future<SyncAckResult> processIncomingLocalBatch(List<dynamic> incomingList) async {
     final foldersDao = ref.read(foldersDaoProvider);
     final uuidsToAck = <String>[];
+    var failedCount = 0;
 
     for (final item in incomingList) {
-      if (item is! Map<String, dynamic>) continue;
+      if (item is! Map<String, dynamic>) {
+        failedCount++;
+        continue;
+      }
 
       try {
         final folderUuid = item['uuid'] as String?;
-        if (folderUuid == null) continue;
+        if (folderUuid == null) {
+          failedCount++;
+          continue;
+        }
 
         await foldersDao.upsertFolderFromLocal(item);
         uuidsToAck.add(folderUuid);
       } catch (e, st) {
+        failedCount++;
         AppLogger.e('FolderSyncProcessor: Failed to process incoming folder', error: e, stack: st);
       }
     }
 
-    return uuidsToAck;
+    return SyncAckResult(syncedUuids: uuidsToAck, failedCount: failedCount);
   }
 
   @override
-  Future<void> markAsLocalSynced(List<String> uuids, {String? peerUuid, String? maxBatchHlc}) async {
-    final foldersDao = ref.read(foldersDaoProvider);
-    await foldersDao.markAsLocalSynced(uuids);
-
-    if (peerUuid != null && maxBatchHlc != null && maxBatchHlc.isNotEmpty) {
-      final syncedDevicesDao = ref.read(syncedDevicesDaoProvider);
-      await syncedDevicesDao.updateLastSyncedHlc(peerUuid, maxBatchHlc);
-    }
+  Future<void> advancePeerSeq(String peerUuid, int ackedSeq) async {
+    await ref.read(syncedDevicesDaoProvider).advanceLastSentFoldersSeq(peerUuid, ackedSeq);
   }
 }

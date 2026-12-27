@@ -1,7 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../../core/config/config.dart';
 import '../../../../core/crypto/crypto_engine.dart';
 import '../../../../core/util/logger.dart';
+import '../../../../database/drift/local_database.dart';
 import '../../../../database/drift/notes/notes_dao.dart';
+import '../../../../database/drift/sync_meta/sync_meta_table.dart';
 import '../../../../database/firebase/firebase_database.dart';
 import '../../../workspace/providers/active_workspace_provider.dart';
 import 'cloud_entity_processor.dart';
@@ -26,26 +29,47 @@ class CloudNoteProcessor extends CloudEntityProcessor {
   Future<int> pushPendingChanges(NoteFirestoreDatabase firebaseDb, {String? targetWorkspaceId}) async {
     final wsId = targetWorkspaceId ?? firebaseDb.workspaceId;
     try {
+      final db = ref.read(localDatabaseProvider);
       final notesDao = ref.read(notesDaoProvider);
-      final pendingNotes = await notesDao.getPendingCloudNotes();
-      if (pendingNotes.isEmpty) {
-        AppLogger.d('CloudNoteProcessor: No pending notes to push for workspace $wsId.');
-        return 0;
+      var lastPushedSeq = await db.getSeq(SyncMetaKeys.cloudLastPushedNotesSeq);
+      var totalPushed = 0;
+
+      while (true) {
+        final pendingNotes = await notesDao.getNotesAfterSeq(
+          lastPushedSeq,
+          limit: AppConfig.syncBatchSize,
+        );
+        if (pendingNotes.isEmpty) {
+          if (totalPushed == 0) {
+            AppLogger.d('CloudNoteProcessor: No pending notes to push for workspace $wsId.');
+          }
+          break;
+        }
+
+        final activePending = pendingNotes.where((n) => !n.isHardDeleted).map((n) => n.toSyncJson()).toList();
+        final tombstonePending = pendingNotes.where((n) => n.isHardDeleted).map((n) => n.toSyncJson()).toList();
+
+        if (activePending.isNotEmpty) {
+          await firebaseDb.pushBatch('notes', activePending, targetWorkspaceId: targetWorkspaceId);
+        }
+        if (tombstonePending.isNotEmpty) {
+          await firebaseDb.pushTombstones('notes', tombstonePending, targetWorkspaceId: targetWorkspaceId);
+        }
+
+        final maxSeq = pendingNotes.last.localSeq;
+        await db.setSeq(SyncMetaKeys.cloudLastPushedNotesSeq, maxSeq);
+        await notesDao.markAsCloudSynced(pendingNotes.map((n) => n.uuid));
+
+        lastPushedSeq = maxSeq;
+        totalPushed += pendingNotes.length;
+
+        if (pendingNotes.length < AppConfig.syncBatchSize) break;
       }
 
-      final activePending = pendingNotes.where((n) => !n.isHardDeleted).map((n) => n.toJson()).toList();
-      final tombstonePending = pendingNotes.where((n) => n.isHardDeleted).map((n) => n.toJson()).toList();
-
-      if (activePending.isNotEmpty) {
-        await firebaseDb.pushBatch('notes', activePending, targetWorkspaceId: targetWorkspaceId);
+      if (totalPushed > 0) {
+        AppLogger.d('CloudNoteProcessor: Pushed $totalPushed pending notes for workspace $wsId (cursor -> $lastPushedSeq).');
       }
-      if (tombstonePending.isNotEmpty) {
-        await firebaseDb.pushTombstones('notes', tombstonePending, targetWorkspaceId: targetWorkspaceId);
-      }
-
-      await notesDao.markAsCloudSynced(pendingNotes.map((n) => n.uuid));
-      AppLogger.d('CloudNoteProcessor: Pushed ${pendingNotes.length} pending notes for workspace $wsId.');
-      return pendingNotes.length;
+      return totalPushed;
     } catch (e, st) {
       AppLogger.e('CloudNoteProcessor: Failed to push pending notes for workspace $wsId', error: e, stack: st);
       rethrow;

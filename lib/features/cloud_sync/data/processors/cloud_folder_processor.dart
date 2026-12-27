@@ -1,6 +1,9 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../../../core/config/config.dart';
 import '../../../../core/util/logger.dart';
 import '../../../../database/drift/folders/folders_dao.dart';
+import '../../../../database/drift/local_database.dart';
+import '../../../../database/drift/sync_meta/sync_meta_table.dart';
 import '../../../../database/firebase/firebase_database.dart';
 import '../../../workspace/providers/active_workspace_provider.dart';
 import 'cloud_entity_processor.dart';
@@ -25,26 +28,47 @@ class CloudFolderProcessor extends CloudEntityProcessor {
   Future<int> pushPendingChanges(NoteFirestoreDatabase firebaseDb, {String? targetWorkspaceId}) async {
     final wsId = targetWorkspaceId ?? firebaseDb.workspaceId;
     try {
+      final db = ref.read(localDatabaseProvider);
       final foldersDao = ref.read(foldersDaoProvider);
-      final pendingFolders = await foldersDao.getPendingCloudFolders();
-      if (pendingFolders.isEmpty) {
-        AppLogger.d('CloudFolderProcessor: No pending folders to push for workspace $wsId.');
-        return 0;
+      var lastPushedSeq = await db.getSeq(SyncMetaKeys.cloudLastPushedFoldersSeq);
+      var totalPushed = 0;
+
+      while (true) {
+        final pendingFolders = await foldersDao.getFoldersAfterSeq(
+          lastPushedSeq,
+          limit: AppConfig.syncBatchSize,
+        );
+        if (pendingFolders.isEmpty) {
+          if (totalPushed == 0) {
+            AppLogger.d('CloudFolderProcessor: No pending folders to push for workspace $wsId.');
+          }
+          break;
+        }
+
+        final activePending = pendingFolders.where((f) => !f.isHardDeleted).map((f) => f.toSyncJson()).toList();
+        final tombstonePending = pendingFolders.where((f) => f.isHardDeleted).map((f) => f.toSyncJson()).toList();
+
+        if (activePending.isNotEmpty) {
+          await firebaseDb.pushBatch('folders', activePending, targetWorkspaceId: targetWorkspaceId);
+        }
+        if (tombstonePending.isNotEmpty) {
+          await firebaseDb.pushTombstones('folders', tombstonePending, targetWorkspaceId: targetWorkspaceId);
+        }
+
+        final maxSeq = pendingFolders.last.localSeq;
+        await db.setSeq(SyncMetaKeys.cloudLastPushedFoldersSeq, maxSeq);
+        await foldersDao.markAsCloudSynced(pendingFolders.map((f) => f.uuid));
+
+        lastPushedSeq = maxSeq;
+        totalPushed += pendingFolders.length;
+
+        if (pendingFolders.length < AppConfig.syncBatchSize) break;
       }
 
-      final activePending = pendingFolders.where((f) => !f.isHardDeleted).map((f) => f.toJson()).toList();
-      final tombstonePending = pendingFolders.where((f) => f.isHardDeleted).map((f) => f.toJson()).toList();
-
-      if (activePending.isNotEmpty) {
-        await firebaseDb.pushBatch('folders', activePending, targetWorkspaceId: targetWorkspaceId);
+      if (totalPushed > 0) {
+        AppLogger.d('CloudFolderProcessor: Pushed $totalPushed pending folders for workspace $wsId (cursor -> $lastPushedSeq).');
       }
-      if (tombstonePending.isNotEmpty) {
-        await firebaseDb.pushTombstones('folders', tombstonePending, targetWorkspaceId: targetWorkspaceId);
-      }
-
-      await foldersDao.markAsCloudSynced(pendingFolders.map((f) => f.uuid));
-      AppLogger.d('CloudFolderProcessor: Pushed ${pendingFolders.length} pending folders for workspace $wsId.');
-      return pendingFolders.length;
+      return totalPushed;
     } catch (e, st) {
       AppLogger.e('CloudFolderProcessor: Failed to push pending folders for workspace $wsId', error: e, stack: st);
       rethrow;

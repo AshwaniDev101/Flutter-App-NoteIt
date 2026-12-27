@@ -94,10 +94,13 @@ class CloudSyncService {
     }
 
     _isRunning = true;
-    final sessionStartTime = DateTime.now().millisecondsSinceEpoch;
-    AppLogger.d("CloudSyncService: Starting Firebase sync engine for user ${user.uid} (Active Workspace: ${activeWorkspace.name}, ID: ${activeWorkspace.id})...");
+    // Seed realtime listeners from the last server-confirmed watermark instead of
+    // DateTime.now() so a device whose clock is ahead of Firestore never silently
+    // misses live updates.
+    final lastServerWatermark = ref.read(sharedPreferenceProvider).getLastCloudSyncTimeForWorkspace(activeWorkspace.id);
+    AppLogger.d("CloudSyncService: Starting Firebase sync engine for user ${user.uid} (Active Workspace: ${activeWorkspace.name}, ID: ${activeWorkspace.id}, watermark: $lastServerWatermark)...");
 
-    _subscribeToRemoteChanges(sessionStartTime);
+    _subscribeToRemoteChanges(lastServerWatermark);
     executeFullSync();
   }
 

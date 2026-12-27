@@ -94,6 +94,38 @@ class Hlc implements Comparable<Hlc> {
     return hlc.pack();
   }
 
+  /// Computes the next strictly greater HLC string when generating a local event
+  /// after having observed [lastObservedHlc] (either local or received from a peer).
+  ///
+  /// Implements the send/local-event rule of Hybrid Logical Clocks so a peer with
+  /// a fast clock cannot permanently shadow subsequent edits from other devices.
+  static String receive({
+    required String deviceId,
+    String? lastObservedHlc,
+    DateTime? now,
+    int minCounter = 1,
+  }) {
+    final nowUtc = (now ?? DateTime.now()).toUtc();
+    final remote = parse(lastObservedHlc);
+
+    if (remote == null || nowUtc.isAfter(remote.physicalTime)) {
+      return Hlc(
+        physicalTime: nowUtc,
+        counter: minCounter,
+        deviceId: deviceId,
+      ).pack();
+    }
+
+    // Wall clock is equal to or behind the highest observed HLC:
+    // keep the max physical time and strictly advance the logical counter.
+    final nextCounter = (remote.counter >= minCounter ? remote.counter : minCounter) + 1;
+    return Hlc(
+      physicalTime: remote.physicalTime,
+      counter: nextCounter,
+      deviceId: deviceId,
+    ).pack();
+  }
+
   /// Parses an HLC string back into an [Hlc] object.
   static Hlc? parse(String? hlcString) {
     if (hlcString == null || hlcString.isEmpty) return null;

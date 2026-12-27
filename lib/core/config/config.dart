@@ -11,8 +11,14 @@ class AppConfig {
   /// the app blocks the connection and asks the user to update their other device.
   ///
   /// WHEN TO CHANGE: Only increment this if you change the data models sent over the network.
-  static const int syncProtocolVersion = 0;
+  static const int syncProtocolVersion = 1;
 
+  /// How long permanently-deleted tombstones are retained locally so offline
+  /// devices and both sync channels (Cloud + Local Wi-Fi) receive deletions.
+  static const Duration tombstoneRetention = Duration(days: 30);
+
+  /// Maximum number of entity rows sent in a single P2P sync batch frame.
+  static const int syncBatchSize = 200;
 
   /// Its like a "radio frequency" or "channel" our app uses
   /// to shout over the local Wi-Fi. When the Client searches the network,

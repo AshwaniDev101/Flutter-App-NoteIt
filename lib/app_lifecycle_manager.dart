@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:noteit/core/helpers/platform_helper.dart';
 import 'package:noteit/core/sync/sync_engine.dart';
+import 'package:noteit/core/sync/tombstone_gc_service.dart';
 import 'package:noteit/core/util/device_info.dart';
 import 'package:noteit/core/util/logger.dart';
 import 'package:noteit/database/drift/synced_devices/synced_devices_dao.dart';
@@ -45,6 +46,7 @@ class AppLifecycleManager extends Notifier<void> {
       AppLogger.d('AppLifecycleManager: Evaluating Sync State & Rearming Reminders...');
 
       ReminderManager().rearmPendingReminders();
+      await ref.read(tombstoneGcServiceProvider).prune();
 
       final mode = ref.read(syncModeProvider);
 
